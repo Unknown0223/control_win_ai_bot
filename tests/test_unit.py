@@ -149,6 +149,20 @@ def test_provider_errors():
     assert explain(404, '{"error":{"message":"model not found"}}').kind == "model"
 
 
+def test_local_transcribe_skips_the_network(monkeypatch):
+    monkeypatch.setattr("controlwin.speech_local.transcribe_wav", lambda wav: "bloknotni och")
+
+    class Boom:
+        async def post(self, *args, **kwargs):
+            raise AssertionError("local speech must not call the network")
+
+    async def go():
+        return await transcribe(Settings(provider="gemini_lite", keys={"gemini": "k"}),
+                                to_wav(b"\0\0" * 1600), Boom())
+
+    assert asyncio.run(go()) == "bloknotni och"
+
+
 def test_transcribe(monkeypatch):
     monkeypatch.setattr("controlwin.speech_local.transcribe_wav", lambda wav: "")
     server = FakeHTTP(["salom dunyo"])

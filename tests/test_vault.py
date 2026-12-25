@@ -1,5 +1,8 @@
 """API kalit config.json da ochiq turmasin."""
 import json
+import sys
+
+import pytest
 
 from controlwin.config import Settings, data_dir
 
@@ -22,3 +25,15 @@ def test_old_plaintext_keys_move_out_of_config_on_load():
     raw = json.loads(path.read_text("utf-8"))
     assert "eski-kalit" not in json.dumps(raw)
     assert Settings.load().keys.get("openai") == "eski-kalit"
+
+
+def test_windows_credential_roundtrip():
+    if sys.platform != "win32":
+        pytest.skip("Windows Credential Manager")
+    from controlwin import vault
+    vault._cred_put("sinov", "kalit-sinov")
+    try:
+        assert vault._cred_get("sinov") == "kalit-sinov"
+    finally:
+        vault._cred_put("sinov", "")
+        assert vault._cred_get("sinov") == ""

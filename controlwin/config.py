@@ -128,6 +128,7 @@ class Settings:
     voice_name: str = "Kore"
     confirm_risky: bool = True
     dry_run: bool = False          # amallar bajarilmaydi, faqat reja qaytadi
+    guide_mode: bool = False       # bosmaydi, faqat joyni ko'rsatadi
     save_log: bool = True
     max_steps: int = 40
     custom_instructions: str = ""

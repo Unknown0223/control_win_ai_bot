@@ -57,6 +57,9 @@ Kuchliroq kalitga o'tish uchun sozlamalarda modelni tanlab, yangi kalitni qo'yas
 - Kalit, sozlama va amallar jurnali faqat kompyuteringizda. API kalit Windows kalit omborida (Credential Manager) saqlanadi, `config.json` ichida ochiq turmaydi. Eski ochiq kalit birinchi ochilishda omborga ko'chiriladi.
 - Faol oynadagi tugmalar raqamlanadi. Yordamchi imkon qadar shu raqam bilan bosadi va bosishdan oldin tugmani qayta o'qiydi. Daraxt yetarli bo'lsa, har qadamda skrinshot yuborilmaydi. Rasm kerak bo'lsa `look` chaqiriladi.
 - Sozlamalar, Boshqaruv: **Sinov rejimi** yoqilsa, sichqoncha va klaviatura ishlatilmaydi, faqat reja qaytadi.
+- Sozlamalar, Boshqaruv: **Ko'rsatish rejimi** yoqilsa, yordamchi bosmaydi, faqat joyni belgilab ko'rsatadi.
+- Bir oynadagi bir necha qadam `run_plan` bilan bajariladi. Qadamdan keyin `check` so'zi ro'yxatda bo'lmasa, keyingi qadam o'tmaydi.
+- Cursor yoki boshqa MCP mijoz: `python -m controlwin mcp`. Xavfli amal orol tasdig'isiz bajarilmaydi.
 
 ## Muammo bo'lsa
 

@@ -31,7 +31,7 @@ class Bridge(QObject, Events, Hooks):
     """Seans oqimidan keladigan hamma narsani Qt oqimiga signal orqali o'tkazadi."""
     sig = Signal(str, object)
     room = Signal(int, int, object)
-    question = Signal(str, object)
+    question = Signal(object, object)
 
     def __init__(self, session_stop):
         super().__init__()
@@ -56,14 +56,14 @@ class Bridge(QObject, Events, Hooks):
         self.room.emit(x, y, done)
         done.wait(0.5)
 
-    def confirm(self, text) -> bool:
+    def confirm(self, text, x=None, y=None) -> bool:
         box: list[bool] = []
         done = threading.Event()
 
         def answer(value: bool) -> None:
             box.append(value)
             done.set()
-        self.question.emit(text, answer)
+        self.question.emit((text, x, y), answer)
         while not done.wait(0.1):
             if self._stopped():
                 return False
@@ -553,9 +553,16 @@ class App(QObject):
         moved = self.island.avoid(round(x * x_scale), round(y * y_scale))
         QTimer.singleShot(210 if moved else 0, done.set)    # oyna tizimda ham ko'chib bo'lsin
 
-    def _question(self, reason: str, answer) -> None:
+    def _question(self, payload, answer) -> None:
         self._set_hidden(False)
-        self.island.ask(reason, answer)
+        if isinstance(payload, tuple):
+            reason, x, y = payload
+        else:
+            reason, x, y = payload, None, None
+        if x is not None and y is not None:
+            x_scale, y_scale = self._scale()
+            x, y = round(x * x_scale), round(y * y_scale)
+        self.island.ask(reason, answer, x, y)
 
 
 def main() -> int:

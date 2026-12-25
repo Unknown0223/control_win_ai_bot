@@ -77,6 +77,9 @@ TOOLS = [
            "font_size": {"type": "integer"}}, []),
     _tool("say", "Show the user a short message on screen while continuing to work.",
           {"text": {"type": "string"}}, ["text"]),
+    _tool("run_plan", "Run several steps in the current window. After a step, check can require text in the control list.",
+          {"steps": {"type": "array", "description": "up to 8 steps: tool, args, optional check"},
+           "intent": _INTENT}, ["steps", "intent"]),
     _tool("done", "Finish: the task is complete, impossible, or needs an answer from the user.",
           {"summary": {"type": "string", "description": "short result or question, in the user's language"}},
           ["summary"]),
@@ -96,7 +99,7 @@ class Hooks:
     clicked: Callable[[], None] = staticmethod(lambda: None)
     make_room: Callable[[int, int], None] = staticmethod(lambda x, y: None)
     # so'rov matni -> True/False; javob kelguncha oqimni ushlab turadi
-    confirm: Callable[[str], bool] = staticmethod(lambda text: False)
+    confirm: Callable[..., bool] = staticmethod(lambda text, x=None, y=None: False)
 
 
 class Executor:
@@ -159,7 +162,9 @@ class Executor:
         args = dict(args or {})
         self._screen_xy = None
         if name not in TOOL_NAMES:
-            return {"status": "error", "message": f"unknown tool {name}"}
+            result = {"status": "error", "message": f"unknown tool {name}"}
+            self._log(name, args, "", guard.Verdict(guard.ALLOW, ""), result)
+            return result
         window = desktop.active_window() if name in SCREEN_ACTIONS else ""
         args.pop("target", None)
         if name == "click" and args.get("element") is not None:
@@ -171,7 +176,7 @@ class Executor:
                 return result
         if name in ("click", "drag"):
             try:
-                if not self.settings.dry_run:
+                if not self.settings.dry_run and not self.settings.guide_mode:
                     self._make_room(name, args)     # orol turgan joyda emas, haqiqiy ilovadagi tugma nomi kerak
                 args["target"] = desktop.element_at(*self._screen_point(args))
             except (KeyError, ValueError, TypeError):
@@ -181,11 +186,13 @@ class Executor:
         if verdict.level == guard.BLOCK:
             self.hooks.message(f"Bloklandi: {verdict.reason}")
             result = {"status": "blocked", "message": "Blocked by the safety guard. Do not retry or work around it."}
-        elif verdict.level == guard.CONFIRM and self.settings.confirm_risky and not self._ask(verdict.reason):
+        elif verdict.level == guard.CONFIRM and self.settings.confirm_risky and not self._ask(verdict.reason, name, args):
             result = {"status": "denied", "message": "The user declined this action. Do not retry it; call done."}
         elif self.settings.dry_run and name in SCREEN_ACTIONS:
             result = {"status": "ok", "dry_run": True,
                       "message": "Dry run: the action was planned and not performed."}
+        elif self.settings.guide_mode and name in SCREEN_ACTIONS:
+            result = self._guide(name, args)
         else:
             try:
                 if name in SCREEN_ACTIONS:
@@ -232,8 +239,32 @@ class Executor:
         if name == "drag":
             self.hooks.make_room(*self.mapper.to_screen(args["x2"], args["y2"], bool(args.get("in_zoom"))))
 
-    def _ask(self, reason: str) -> bool:
-        approved = self.hooks.confirm(reason)
+    def _guide(self, name: str, args: dict) -> dict:
+        """Bosmasdan nishonni ko'rsatadi."""
+        intent = str(args.get("intent") or "").strip()
+        if intent:
+            self.hooks.message(intent)
+        if name in ("click", "move_mouse", "scroll") and ("x" in args or self._screen_xy is not None):
+            try:
+                x, y = self._screen_point(args)
+                self.hooks.annotate({"shape": "circle", "x": x, "y": y,
+                                     "text": intent[:120], "seconds": 8})
+            except (KeyError, ValueError, TypeError):
+                pass
+        return {"status": "ok", "guide": True,
+                "message": "Guide: the place was shown and the action was not performed."}
+
+    def _ask(self, reason: str, name: str = "", args: dict | None = None) -> bool:
+        point = None
+        if name in ("click", "scroll", "drag", "move_mouse") and args:
+            try:
+                point = self._screen_point(args)
+            except (KeyError, ValueError, TypeError):
+                point = None
+        if point:
+            approved = self.hooks.confirm(reason, point[0], point[1])
+        else:
+            approved = self.hooks.confirm(reason)
         # Tasdiqlash uchun foydalanuvchi sichqonchani ishlatadi: bu aralashuv hisoblanmaydi.
         self.controller.settle()
         self.controller.last_human_key = 0.0
@@ -297,6 +328,9 @@ class Executor:
         elif name == "page_scroll":
             amount = min(max(int(args.get("amount") or 3), 1), 12)
             return _page("scroll", {"direction": args.get("direction") or "down", "amount": amount})
+        elif name == "run_plan":
+            from .plan import run_steps
+            return run_steps(self, args.get("steps"))
         elif name == "look":
             self.want_screenshot = True
             return {"status": "ok", "message": "Screenshot attached."}

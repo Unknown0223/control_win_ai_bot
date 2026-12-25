@@ -358,8 +358,10 @@ class Island(QWidget):
             self.view = "card"
         self._refresh()
 
-    def ask(self, reason: str, answer) -> None:
+    def ask(self, reason: str, answer, x=None, y=None) -> None:
         self._answer = answer
+        if x is not None and y is not None:
+            self._near(int(x), int(y))
         self.confirm_text.setText(f"{tr('confirm_ask', settings_lang(self.settings.ui_lang))}\n{reason[:300]}")
         self.confirm_box.show()
         # Karta kutilmaganda ochiladi: shu lahzada bosilgan sichqoncha tasodifan rozilik bermasin.
@@ -825,10 +827,17 @@ class Island(QWidget):
             if part >= 1:
                 self._slide = None
                 self.moved.emit()
-        elif self._away_until and (now > self._away_until and self.state != "working" or self.view == "card"):
+        elif self._away_until and not self._answer and (now > self._away_until and self.state != "working" or self.view == "card"):
             self._away_until = 0.0
             cx, cy = self._home()
             self._slide_to(cx, cy)
+
+    def _near(self, x: int, y: int) -> None:
+        """Tasdiq kartasini nishon yoniga olib boradi, tugmani yopib qo'ymaydi."""
+        low, high, top, bottom = self._range()
+        cx = min(max(x + 80, low), high)
+        cy = min(max(y - 40, top), bottom)
+        self._slide_to(cx, cy)
 
     def avoid(self, x: int, y: int) -> bool:
         """(x, y) nuqta orol ostida bo'lsa, u yig'iladi yoki chetga suriladi. Koordinata Qt o'lchovida."""

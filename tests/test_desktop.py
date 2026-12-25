@@ -81,7 +81,7 @@ class Record(Events, Hooks):
     def annotate(self, item): self.drawn.append(item)
     def closed(self): self.over.set()
 
-    def confirm(self, text):
+    def confirm(self, text, x=None, y=None):
         self.questions.append(text)
         return self.answer
 

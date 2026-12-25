@@ -102,21 +102,36 @@ def _cred_put(group: str, secret: str) -> bool:
 
 
 def _cred_get(group: str) -> str:
+    ptr = None
     try:
         import ctypes
         ptr = ctypes.c_void_p()
         if not ctypes.windll.advapi32.CredReadW(_PREFIX + group, 1, 0, ctypes.byref(ptr)):
             return ""
-        cred = ctypes.cast(ptr, ctypes.POINTER(_credential())).contents
+        cred = ctypes.cast(ptr, ctypes.POINTER(_credential_type())).contents
         size = int(cred.CredentialBlobSize)
-        raw = ctypes.string_at(cred.CredentialBlob, size) if size else b""
-        ctypes.windll.advapi32.CredFree(ptr)
-        return raw.decode("utf-16-le").rstrip("\x00")
+        raw = ctypes.string_at(cred.CredentialBlob, size) if size and cred.CredentialBlob else b""
+        if not raw:
+            return ""
+        if size % 2 == 0:
+            return raw.decode("utf-16-le").rstrip("\x00")
+        return raw.decode("utf-8").rstrip("\x00")
     except Exception:
         return ""
+    finally:
+        if ptr:
+            try:
+                import ctypes
+                ctypes.windll.advapi32.CredFree(ptr)
+            except Exception:
+                pass
 
 
 def _credential():
+    return _credential_type()()
+
+
+def _credential_type():
     import ctypes
     from ctypes import wintypes
 
@@ -138,4 +153,4 @@ def _credential():
             ("TargetAlias", wintypes.LPWSTR),
             ("UserName", wintypes.LPWSTR),
         ]
-    return CREDENTIAL()
+    return CREDENTIAL

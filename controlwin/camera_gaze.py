@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import threading
+import time
 
 import numpy as np
 
@@ -96,6 +97,7 @@ def _loop(index: int) -> None:
         while _running and cam.isOpened():
             ok, frame = cam.read()
             if not ok or frame is None:
+                time.sleep(0.2)
                 continue
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
             box = find_face(frame)

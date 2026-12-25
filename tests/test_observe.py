@@ -415,7 +415,7 @@ def test_second_live_command_waits_until_the_first_task_finishes():
         def style(self, values): pass
         def clicked(self): pass
         def make_room(self, x, y): pass
-        def confirm(self, text): return True
+        def confirm(self, text, x=None, y=None): return True
 
     server = FakeLive([
         [("wait", {"seconds": 0.6}), ("wait", {"seconds": 0.6})],
