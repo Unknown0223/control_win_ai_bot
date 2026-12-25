@@ -17,12 +17,14 @@ from .memory import recent_text, remember
 from .prompt import system_prompt
 from .providers import ProviderError, explain
 from .screen import difference
-from .speech_local import synthesize_uzbek
+from .speech_local import iter_uzbek_pcm, synthesize_uzbek
 from .tools import TOOLS
 
 _ACTION = re.compile(
     r"och|yop|qil|ber|o.?chir|ovoz|tab|youtube|brauzer|sahifa|close|open|volume|click",
     re.I)
+_READ = re.compile(r"o['\u02bb\u02bc’`]?\s*qi|oqib|\boqi\b|read|прочит", re.I)
+_CLICKY = re.compile(r"\b(bos|click|och|yop|qo['\u02bb\u02bc’`]?y|play)\b", re.I)
 
 
 def needs_continue(request: str, acted: bool) -> bool:
@@ -31,6 +33,8 @@ def needs_continue(request: str, acted: bool) -> bool:
         return False
     text = (request or "").strip()
     if not text or text.endswith("?"):
+        return False
+    if _READ.search(text) and not _CLICKY.search(text):
         return False
     return bool(_ACTION.search(text))
 
@@ -44,6 +48,8 @@ def needs_retry(request: str, acted: bool, failed: bool, verified: bool, retries
         return False
     text = (request or "").strip()
     if not text or text.endswith("?") or not _ACTION.search(text):
+        return False
+    if _READ.search(text) and not _CLICKY.search(text):
         return False
     if failed:
         return True
@@ -240,8 +246,9 @@ class LiveEngine:
         while self.unfinished or self.acting or not self.calls.empty():
             await asyncio.sleep(0.05)
 
-    async def _send_frame(self, frame) -> None:
-        self.last_signature = frame.signature
+    async def _send_frame(self, frame, remember: bool = True) -> None:
+        if remember:
+            self.last_signature = frame.signature
         data = await asyncio.to_thread(frame.b64)
         await self._send({"realtimeInput": {"video": {"data": data, "mimeType": "image/jpeg"}}})
 
@@ -262,14 +269,17 @@ class LiveEngine:
         frame = await asyncio.to_thread(self.executor.look)
         hint = await asyncio.to_thread(self.executor.elements_text)
         await self._send_frame(frame)
+        close = await asyncio.to_thread(self.executor.look_marked, text)
+        if close is not None:
+            await self._send_frame(close, remember=False)
         payload = "\n\n".join(part for part in (memory, text, hint) if part)
         await self._send({"realtimeInput": {"text": payload.strip()}})
 
     async def _user(self) -> None:
         while True:
+            await self._wait_until_idle()
             kind, value = await self.s.inbox.get()
             if kind == "text":
-                await self._wait_until_idle()
                 await self.send_text(value)
 
     async def _mic(self, ws) -> None:
@@ -411,9 +421,12 @@ class LiveEngine:
                 self.retries = 0
             self.user_words += heard
             from .select import peek_task
+            previous = self.last_request
             self.last_request, self.unfinished = peek_task(self.user_words.strip()), True
             self.executor.request = self.last_request
             self.s.heard(self.last_request)
+            if "User marked" in self.last_request and self.last_request != previous and self.ws:
+                asyncio.create_task(self._send_marked_closeup())
         said = (content.get("outputTranscription") or {}).get("text")
         if said:
             self.transcript += said
@@ -457,17 +470,33 @@ class LiveEngine:
             self.sound_broken = True
             self.s.error(f"{error} Javoblar matnda ko'rsatiladi.")
 
+    async def _send_marked_closeup(self) -> None:
+        close = await asyncio.to_thread(self.executor.look_marked, self.last_request)
+        if close is not None and self.ws:
+            await self._send_frame(close, remember=False)
+
     def _speak_uzbek(self, text: str) -> None:
         gen = self._speak_gen
         fallback = bytes(self._gemini_pcm)
         self._gemini_pcm.clear()
 
         def run() -> None:
+            played = False
             try:
-                pcm = synthesize_uzbek(text)
+                for pcm in iter_uzbek_pcm(text):
+                    if gen != self._speak_gen:
+                        return
+                    if pcm:
+                        self._play_pcm(pcm)
+                        if any(pcm):
+                            played = True
             except Exception:
-                pcm = fallback
-            if gen == self._speak_gen:
+                played = False
+            if not played and gen == self._speak_gen:
+                try:
+                    pcm = synthesize_uzbek(text)
+                except Exception:
+                    pcm = fallback
                 self._play_pcm(pcm)
 
         threading.Thread(target=run, daemon=True, name="uzbek-ovoz").start()

@@ -82,6 +82,12 @@ def test_action_request_without_tools_needs_continue():
     assert needs_continue("youtube sahifalarni yop va ovozini ortacha qil", acted=False) is True
     assert needs_continue("youtube sahifalarni yop va ovozini ortacha qil", acted=True) is False
     assert needs_continue("salom", acted=False) is False
+    assert needs_continue("shu matnni o'qib ber", acted=False) is False
+    assert needs_continue("oqib ber", acted=False) is False
+    assert needs_continue(
+        "shu8ni textni oqib ber\n\nUser marked a box (to'rtburchak) on the screen: "
+        "left=238, top=393, right=923, bottom=450. Work only inside this marked region.",
+        acted=False) is False
 
 
 def test_unfinished_action_is_retried_until_the_screen_matches():
@@ -91,6 +97,8 @@ def test_unfinished_action_is_retried_until_the_screen_matches():
     assert needs_retry("YouTube asosiy sahifasiga kir", acted=True, failed=False, verified=True, retries=1) is False
     assert needs_retry("salom", acted=False, failed=False, verified=False, retries=0) is False
     assert needs_retry("YouTube asosiy sahifasiga kir", acted=True, failed=True, verified=True, retries=4) is False
+    assert needs_retry("shu matnni o'qib ber", acted=True, failed=False, verified=False, retries=0) is False
+    assert needs_retry("oqib ber", acted=True, failed=True, verified=False, retries=0) is False
 
 
 def test_youtube_player_volume_named_громкость_is_allowed():

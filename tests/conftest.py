@@ -18,3 +18,8 @@ def _local_uzbek_voice(monkeypatch):
                         lambda text, voice="uz-UZ-MadinaNeural": b"ID3test")
     monkeypatch.setattr("controlwin.speech_local.mp3_to_pcm", lambda mp3: b"\x00\x00" * 240)
     monkeypatch.setattr("controlwin.speech_local.play_pcm", lambda pcm: None)
+    monkeypatch.setattr("controlwin.speech_local._engine",
+                        lambda: (_ for _ in ()).throw(RuntimeError("local yo'q")),
+                        raising=False)
+    monkeypatch.setattr("controlwin.engine_live.iter_uzbek_pcm",
+                        lambda text: iter([b"\x00\x00" * 240]), raising=False)

@@ -447,6 +447,54 @@ def test_second_live_command_waits_until_the_first_task_finishes():
     assert session.alive is False
 
 
+def test_queued_live_command_still_runs_after_mouse_takeover():
+    """Birinchi vazifa sichqoncha aralashuvi bilan to'xtasa ham, navbatdagi buyruq yo'qolmaydi."""
+    import time
+    from fakes import FakeLive
+    from controlwin.config import Settings
+    from controlwin.session import Events, Session
+
+    class Rec(Events):
+        def __init__(self):
+            self.errors = []
+        def state(self, name): pass
+        def status(self, text): pass
+        def message(self, text, partial=False): pass
+        def heard(self, text): pass
+        def error(self, text): self.errors.append(text)
+        def usage(self, tokens): pass
+        def mic(self, on): pass
+        def closed(self): pass
+        def annotate(self, item): pass
+        def clear(self): pass
+        def style(self, values): pass
+        def clicked(self): pass
+        def make_room(self, x, y): pass
+        def confirm(self, text, x=None, y=None): return True
+
+    server = FakeLive([
+        [("wait", {"seconds": 1.2})],
+        [("wait", {"seconds": 0.2})],
+    ])
+    settings = Settings(provider="gemini_live", keys={"gemini": "k"},
+                        base_urls={"gemini_live": server.url}, fallback=False)
+    record = Rec()
+    session = Session(settings, record, record)
+    session.start()
+    session.send_text("birinchi katta vazifa")
+    session.send_text("ikkinchi katta vazifa")
+    end = time.monotonic() + 6
+    while time.monotonic() < end and len(server.texts) < 2:
+        session.controller.takeover.set()
+        time.sleep(0.03)
+    session.stop()
+    session.join(5)
+    server.close()
+    assert len(server.texts) == 2
+    assert "ikkinchi" in server.texts[1]
+    assert not record.errors
+
+
 def test_screen_follows_active_monitor(monkeypatch):
     screen = Screen()
     monkeypatch.setattr(screen, "all_monitors", lambda: MONITORS)

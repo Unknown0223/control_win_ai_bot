@@ -93,6 +93,9 @@ def test_marked_region_becomes_a_task():
     assert "10" in text and "110" in text
     circle = selection_task("shu yerni o'qi", "circle", 100, 100, 130, 140)
     assert "left=50" in circle and "right=150" in circle
+    from controlwin.select import region_box
+    assert region_box(text) == (10, 20, 100, 60)
+    assert "close-up" in text.casefold() or "yaqin" in text.casefold()
 
 
 def test_shell_skin_changes_the_island_fill():

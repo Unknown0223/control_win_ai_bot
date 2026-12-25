@@ -234,11 +234,24 @@ def test_windows_automation(monkeypatch):
     assert time.monotonic() - started < 1.5
 
 
+def _assert_gemini_schema(schema: dict) -> None:
+    kind = schema.get("type")
+    assert kind in {"object", "array", "string", "number", "integer", "boolean"}
+    if kind == "array":
+        assert "items" in schema
+        _assert_gemini_schema(schema["items"])
+    if kind == "object":
+        assert "properties" in schema
+        for child in schema["properties"].values():
+            _assert_gemini_schema(child)
+
+
 def test_schema_is_simple():
     """Hamma provayder tushunadigan JSON Schema qismi ishlatilgan."""
     for tool in TOOLS:
         assert set(tool) == {"name", "description", "parameters"}
         assert set(tool["parameters"]["required"]) <= set(tool["parameters"]["properties"])
+        _assert_gemini_schema(tool["parameters"])
     assert {p["engine"] for p in PRESETS.values()} == {"live", "step"}
 
 

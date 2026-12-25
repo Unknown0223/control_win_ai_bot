@@ -90,6 +90,9 @@ class StepEngine:
         frame = await asyncio.to_thread(self.executor.look)
         hint = await asyncio.to_thread(self.executor.elements_text)
         self.provider.add_user("\n\n".join(part for part in (memory, text, hint) if part), frame)
+        close = await asyncio.to_thread(self.executor.look_marked, text)
+        if close is not None:
+            self.provider.add_user("Close-up of the marked region. Read the text in this image if asked.", close)
         nudged = False
         verified = False
         retries = 0

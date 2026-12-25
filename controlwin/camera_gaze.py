@@ -12,6 +12,8 @@ _running = False
 _thread: threading.Thread | None = None
 _detector = None
 _detector_size = (0, 0)
+_GAP = 0.10                 # ~10 kadr: yuz uchun yetarli, protsessor tinch
+_DETECT = (320, 240)
 
 
 def _model_path() -> str:
@@ -69,6 +71,11 @@ def current_look() -> tuple[float, float]:
         return _look
 
 
+def camera_should_run(*, camera_follow: bool, hidden: bool, asleep: bool) -> bool:
+    """Yashirin yoki uxlayotgan orol yuzga qaramaydi: kamera bekorga yonmasin."""
+    return bool(camera_follow) and not hidden and not asleep
+
+
 def start(index: int = 0) -> None:
     global _running, _thread
     if _running:
@@ -89,20 +96,29 @@ def _loop(index: int) -> None:
         import cv2
     except Exception:
         return
+    try:
+        cv2.setNumThreads(1)
+    except Exception:
+        pass
     cam = cv2.VideoCapture(index, cv2.CAP_DSHOW)
     if not cam.isOpened():
         cam.release()
         cam = cv2.VideoCapture(index)
     try:
         while _running and cam.isOpened():
+            started = time.monotonic()
             ok, frame = cam.read()
             if not ok or frame is None:
                 time.sleep(0.2)
                 continue
-            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-            box = find_face(frame)
+            small = cv2.resize(frame, _DETECT)
+            gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+            box = find_face(small)
             look = face_look(box, gray.shape[1], gray.shape[0]) if box else (0.0, -0.35)
             with _lock:
                 _look = look
+            left = _GAP - (time.monotonic() - started)
+            if left > 0:
+                time.sleep(left)
     finally:
         cam.release()

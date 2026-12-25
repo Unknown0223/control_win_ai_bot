@@ -17,6 +17,33 @@ _Y = {"type": "number", "description": "vertical coordinate"}
 _INTENT = {"type": "string", "description": "What this does and to which exact control, in the user's language"}
 _RISKY = {"type": "boolean", "description": "true if this sends, buys, pays, publishes, deletes or cannot be undone"}
 _ZOOM = {"type": "boolean", "description": "true if x,y refer to the last zoom image instead of the full screen"}
+_STEP = {
+    "type": "object",
+    "properties": {
+        "tool": {"type": "string", "description": "click, type_text, press_keys, scroll, wait, or another step tool"},
+        "args": {
+            "type": "object",
+            "description": "arguments for that tool",
+            "properties": {
+                "intent": _INTENT,
+                "element": {"type": "integer"},
+                "x": _X, "y": _Y, "x2": _X, "y2": _Y,
+                "text": {"type": "string"},
+                "keys": {"type": "string"},
+                "seconds": {"type": "number"},
+                "direction": {"type": "string"},
+                "amount": {"type": "integer"},
+                "name": {"type": "string"},
+                "url": {"type": "string"},
+                "press_enter": {"type": "boolean"},
+                "clear_first": {"type": "boolean"},
+                "risky": _RISKY,
+            },
+        },
+        "check": {"type": "string", "description": "text that must appear in the control list after this step"},
+    },
+    "required": ["tool"],
+}
 
 
 def _tool(name: str, description: str, props: dict, required: list[str]) -> dict:
@@ -78,7 +105,8 @@ TOOLS = [
     _tool("say", "Show the user a short message on screen while continuing to work.",
           {"text": {"type": "string"}}, ["text"]),
     _tool("run_plan", "Run several steps in the current window. After a step, check can require text in the control list.",
-          {"steps": {"type": "array", "description": "up to 8 steps: tool, args, optional check"},
+          {"steps": {"type": "array", "description": "up to 8 steps: tool, args, optional check",
+                     "items": _STEP},
            "intent": _INTENT}, ["steps", "intent"]),
     _tool("done", "Finish: the task is complete, impossible, or needs an answer from the user.",
           {"summary": {"type": "string", "description": "short result or question, in the user's language"}},
@@ -124,6 +152,16 @@ class Executor:
         self.screen.follow_active()
         self.mapper.frame = self.screen.grab()
         return self.mapper.frame
+
+    def look_marked(self, request: str):
+        """Belgilangan joyni kattalashtirib oladi. Belgisi bo'lmasa None."""
+        from .select import region_box
+        box = region_box(request)
+        if not box:
+            return None
+        left, top, width, height = box
+        pad = 10
+        return self.screen.grab((left - pad, top - pad, width + 2 * pad, height + 2 * pad), max_side=1024)
 
     def look_stable(self):
         self.screen.follow_active()

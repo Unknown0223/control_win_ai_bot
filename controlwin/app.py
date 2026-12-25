@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QSy
 
 from . import desktop
 from .browser_ext import browser_bridge, install_extension
-from .camera_gaze import start as start_camera, stop as stop_camera
+from .camera_gaze import camera_should_run, start as start_camera, stop as stop_camera
 from .config import Settings, data_dir, hotkey_label
 from .i18n import settings_lang, tr
 from .control import HumanWatcher
@@ -19,7 +19,7 @@ from .overlay import Halo, Overlay, SelectLayer
 from .screen import Screen
 from .session import Events, Session
 from .settings_ui import SettingsDialog
-from .speech_local import heard_sleep, speak
+from .speech_local import heard_sleep, speak, warmup_uzbek_voice
 from .style import app_icon, safe_color
 from .tools import Hooks
 from .wake import WakeListen, should_listen_wake
@@ -211,6 +211,7 @@ class App(QObject):
         self.island.setVisible(not on)
         self._island_moved()
         self._wake_sync()
+        self._camera_sync()
 
     def _toggle_hidden(self) -> None:
         if not self.hidden:
@@ -264,6 +265,7 @@ class App(QObject):
         away = self.settings.hide_fullscreen and not busy and desktop.fullscreen_app()
         if away == self.island.isVisible():
             self.island.setVisible(not away)
+            self._camera_sync()
         if not away:
             desktop.keep_on_top(int(self.island.winId()))
 
@@ -429,6 +431,7 @@ class App(QObject):
         name = self.settings.wake_name or "Yordamchi"
         self.island.set_message(tr("sleeping", settings_lang(self.settings.ui_lang), name=name))
         self._wake_sync()
+        self._camera_sync()
 
     def _wake_from_sleep(self) -> None:
         self.asleep = False
@@ -436,7 +439,9 @@ class App(QObject):
         self._set_hidden(False)
 
     def _camera_sync(self) -> None:
-        if self.settings.camera_follow:
+        visible = self.island.isVisible()
+        if camera_should_run(camera_follow=self.settings.camera_follow, hidden=self.hidden,
+                             asleep=self.asleep) and visible:
             start_camera(int(self.settings.camera_index or 0))
         else:
             stop_camera()
@@ -603,4 +608,5 @@ def main() -> int:
         QMessageBox.critical(None, "Control Win", f"Dastur ochilmadi: {error}")
         raise
     app.start(quietly="--fon" in sys.argv)
+    warmup_uzbek_voice()
     return qt.exec()

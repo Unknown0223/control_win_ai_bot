@@ -104,6 +104,11 @@ def _sapi_file(path: Path) -> str:
 UZBEK_VOICE = "uz-UZ-MadinaNeural"
 SPEAK_RATE = "+0%"
 SPEAK_PITCH = "+0Hz"
+GAPIRING_VOICE = "f1"
+GAPIRING_ROLE = "assistant"
+GAPIRING_MANNER = "warm"
+_ENGINE = None
+_ENGINE_LOCK = threading.Lock()
 _OKINA = "\u02bb"          # oʻ / gʻ
 _TUTUQ = "\u02bc"         # maʼlumot
 _APOSTROPHES = "'`´ʻʼ‘’"
@@ -148,6 +153,45 @@ def prepare_uzbek_speech(text: str) -> str:
     return text
 
 
+def prepare_local_speech(text: str) -> str:
+    """Gapiring inglizcha nomlarni o'zi o'qiydi: YouTube Yutubga aylantirilmaydi."""
+    spoken = prepare_uzbek_speech(text)
+    spoken = re.sub(r"\bYutub\b", "YouTube", spoken)
+    spoken = re.sub(r"\bGugl\b", "Google", spoken)
+    return spoken
+
+
+def _engine():
+    """Gapiring Large bir marta yuklanadi. Keyingi javoblar shu modeldan chiqadi."""
+    global _ENGINE
+    with _ENGINE_LOCK:
+        if _ENGINE is None:
+            from gapiring import Gapiring
+            _ENGINE = Gapiring("large", threads=2, normalize="literary")
+        return _ENGINE
+
+
+def _local_uzbek_pcm(text: str) -> bytes:
+    """Mahalliy Gapiring ovozi: 24 kHz, 16-bit, mono PCM."""
+    import numpy as np
+    audio = _engine().speak(text, voice=GAPIRING_VOICE, role=GAPIRING_ROLE, manner=GAPIRING_MANNER)
+    samples = np.asarray(audio, dtype=np.float32).reshape(-1)
+    if samples.size == 0:
+        raise RuntimeError("Mahalliy ovoz bo'sh.")
+    pcm = np.clip(samples * 32767.0, -32768, 32767).astype(np.int16)
+    return pcm.tobytes()
+
+
+def warmup_uzbek_voice() -> None:
+    """Birinchi javob kechikmasin: model fonda oldindan yuklanadi."""
+    def run() -> None:
+        try:
+            _engine()
+        except Exception:
+            pass
+    threading.Thread(target=run, daemon=True, name="ovoz-isin").start()
+
+
 def fetch_uzbek_mp3(text: str, voice: str = UZBEK_VOICE) -> bytes:
     """Microsoft neural TTS dan o'zbek MP3 oladi."""
     import asyncio
@@ -173,14 +217,45 @@ def mp3_to_pcm(mp3: bytes) -> bytes:
     return decoded.samples.tobytes()
 
 
-def synthesize_uzbek(text: str) -> bytes:
-    """O'zbek neural ovoz: 24 kHz, 16-bit, mono PCM."""
+def _float_pcm(audio) -> bytes:
+    import numpy as np
+    samples = np.asarray(audio, dtype=np.float32).reshape(-1)
+    if samples.size == 0:
+        return b""
+    return np.clip(samples * 32767.0, -32768, 32767).astype(np.int16).tobytes()
+
+
+def iter_uzbek_pcm(text: str):
+    """O'zbek ovoz bo'laklari: birinchi bo'lak butun gap tugashini kutmaydi."""
     spoken = prepare_uzbek_speech(text)
     if not spoken:
         raise RuntimeError("O'zbek ovoz uchun matn yo'q.")
-    pcm = mp3_to_pcm(fetch_uzbek_mp3(spoken, UZBEK_VOICE))
-    pad = b"\0\0" * 1920          # 80 ms: so'z boshi va oxiri kesilmasin
-    return pad + pcm + pad
+    pad = b"\0\0" * 1920
+    try:
+        local = prepare_local_speech(text)
+        engine = _engine()
+        yield pad
+        heard = False
+        for chunk in engine.stream(local, voice=GAPIRING_VOICE, role=GAPIRING_ROLE, manner=GAPIRING_MANNER):
+            pcm = _float_pcm(chunk)
+            if pcm:
+                heard = True
+                yield pcm
+        if not heard:
+            raise RuntimeError("Mahalliy ovoz bo'sh.")
+        yield pad
+        return
+    except Exception:
+        pcm = mp3_to_pcm(fetch_uzbek_mp3(spoken, UZBEK_VOICE))
+        yield pad + pcm + pad
+
+
+def synthesize_uzbek(text: str) -> bytes:
+    """O'zbek ovoz: avval mahalliy Gapiring, bo'lmasa Madina. 24 kHz, 16-bit, mono PCM."""
+    parts = list(iter_uzbek_pcm(text))
+    if not parts:
+        raise RuntimeError("O'zbek ovoz kelmadi.")
+    return b"".join(parts)
 
 
 def play_pcm(pcm: bytes) -> None:
@@ -203,7 +278,7 @@ def speak(text: str) -> None:
     text = (text or "").strip()
     if not text:
         return
-    threading.Thread(target=_speak_now, args=(text[:500],), daemon=True, name="gapir").start()
+    threading.Thread(target=_speak_now, args=(text,), daemon=True, name="gapir").start()
 
 
 def _speak_now(text: str) -> None:

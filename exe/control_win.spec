@@ -2,7 +2,7 @@
 #   python -m PyInstaller --noconfirm exe/control_win.spec
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 here = Path(SPECPATH)
 
@@ -10,10 +10,13 @@ a = Analysis(
     [str(here / "kirish.py")],
     pathex=[str(here.parent)],
     hiddenimports=["pynput.keyboard._win32", "pynput.mouse._win32", "uiautomation", "cv2",
-                   "edge_tts", "miniaudio", "pypdf",
-                   *collect_submodules("comtypes", filter=lambda name: ".test" not in name)],
+                   "edge_tts", "miniaudio", "pypdf", "gapiring", "onnxruntime", "tokenizers",
+                   "huggingface_hub",
+                   *collect_submodules("comtypes", filter=lambda name: ".test" not in name),
+                   *collect_submodules("gapiring")],
     datas=[(str(here.parent / "controlwin" / "face_detection_yunet_2023mar.onnx"), "controlwin"),
-           (str(here.parent / "controlwin" / "browser_extension"), "controlwin/browser_extension")],
+           (str(here.parent / "controlwin" / "browser_extension"), "controlwin/browser_extension"),
+           *collect_data_files("gapiring")],
     excludes=["tkinter", "PySide6.QtNetwork", "PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtSvg", "PySide6.QtDBus",
               "PySide6.QtOpenGL", "pytest", "PIL.ImageTk", "PIL.ImageQt", "numpy.f2py", "numpy.testing", "unittest",
               "pydoc", "setuptools", "pip"],

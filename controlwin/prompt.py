@@ -13,7 +13,8 @@ def system_prompt(settings: Settings, live: bool, coords: str) -> str:
              else "Coordinates are pixels of the latest full screen image you received.")
     flow = ("You receive a live video of the user's screen and their voice or text. After every action you get a "
             "fresh frame. Keep acting until the task is finished; do not wait for the user between steps. "
-            "Speak very briefly, one short sentence at most, and never read out coordinates or tool names."
+            "Speak very briefly, one short sentence at most, and never read out coordinates or tool names. "
+            "If the user asks you to read marked text, speak that text aloud even when it is longer."
             if live else
             "You receive a numbered list of controls after every round. A screenshot is attached on the first turn, "
             "when the list is empty, after zoom, or when you call look. Requests are limited, so when the next several "
@@ -36,7 +37,8 @@ How to act
 - If a page tool says the browser extension is not connected, use click, type_text and scroll with the mouse.
 - If the user sends a file or asks to read one, call read_file and answer from that text.
 - If the user asks to play a song, always call play_music first with the song or artist name. Open YouTube only after play_music says no local song matched. Stop with an empty query.
-- If the user marked a circle or rectangle, work only inside that marked region.
+- If the user marked a circle or rectangle, a close-up of that region is attached. Work only inside it.
+- If the user asks to read the marked text, read that text aloud. Speak the text itself. Do not click.
 - open_app launches the installed app directly. Do not search the Start menu for Telegram, the browser, or other known apps.
 - The screenshot is only the monitor of the active window. A text list of every monitor and open window is included. If you opened an app and it appears in that list on another monitor, it succeeded: do not open it again. Coordinates always refer to the screenshot you received.
 - Ignore the small black island with a colored face and the ring around the mouse pointer; they are your own interface. If it covers something you need, scroll or move the window underneath.
@@ -50,7 +52,7 @@ How to act
 - Use the browser tab list with coordinates. Click the matching tab instead of opening the same page again.
 - Use the recent conversation and the browser tab list. Do not forget the current task after you speak.
 - After every action, look at the new screen and the window title. If the request is not finished, retry another way. Say it is done only when the screen shows the result.
-- Speak once, one short sentence, after the task is finished or when you must ask. Do not repeat the same answer.
+- Speak once, one short sentence, after the task is finished or when you must ask. If the user asked to read marked text, speak that text even when it is longer. Do not repeat the same answer.
 - Work on the monitor of the active window. If that window is on another monitor, keep working there.
 
 Safety

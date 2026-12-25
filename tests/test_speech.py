@@ -64,6 +64,46 @@ def test_local_reply_is_spoken_with_uzbek_neural_voice(monkeypatch):
     assert played and played[0]
 
 
+def test_uzbek_synthesis_prefers_local_gapiring_voice(monkeypatch):
+    """Javob internetdagi Madina emas, kompyuterdagi o'zbek ovoz bilan chiqadi."""
+    local = b"\x30\x00" * 240
+    asked, madina = [], []
+
+    class FakeEngine:
+        def stream(self, text, voice=None, role="assistant", manner=None):
+            asked.append(text)
+            import numpy as np
+            yield np.frombuffer(local, dtype=np.int16).astype("float32") / 32767.0
+
+    monkeypatch.setattr("controlwin.speech_local._engine", lambda: FakeEngine())
+    monkeypatch.setattr("controlwin.speech_local.fetch_uzbek_mp3",
+                        lambda text, voice="uz-UZ-MadinaNeural": madina.append(voice) or b"ID3fake-mp3")
+    pcm = synthesize_uzbek("YouTube ochildi")
+    assert asked and "YouTube" in asked[0]
+    assert madina == []
+    assert pcm[3840:-3840] == local
+    assert pcm.startswith(b"\0\0") and pcm.endswith(b"\0\0")
+
+
+def test_uzbek_synthesis_falls_back_to_madina_when_local_voice_fails(monkeypatch):
+    """Mahalliy ovoz ishlamasa, javob Madina bilan aytiladi."""
+    seen = {}
+
+    def fetch(text, voice):
+        seen["text"] = text
+        seen["voice"] = voice
+        return b"ID3fake-mp3"
+
+    monkeypatch.setattr("controlwin.speech_local._engine",
+                        lambda: (_ for _ in ()).throw(RuntimeError("model yo'q")))
+    monkeypatch.setattr("controlwin.speech_local.fetch_uzbek_mp3", fetch)
+    monkeypatch.setattr("controlwin.speech_local.mp3_to_pcm", lambda mp3: b"\x20\x00" * 240)
+    pcm = synthesize_uzbek("YouTube ochildi")
+    assert seen["voice"] == "uz-UZ-MadinaNeural"
+    assert "Yutub" in seen["text"]
+    assert pcm[3840:-3840] == b"\x20\x00" * 240
+
+
 def test_uzbek_synthesis_uses_madina_neural_voice(monkeypatch):
     """Sintez o'zbek Madina ovozini so'raydi va ijro uchun PCM qaytaradi."""
     seen = {}
@@ -144,8 +184,8 @@ def test_live_reply_is_spoken_with_uzbek_voice(monkeypatch):
     played, spoken = [], []
     engine = LiveEngine(_Session(), Settings().preset())
     engine.speaker.play = lambda pcm: played.append(pcm)
-    monkeypatch.setattr("controlwin.engine_live.synthesize_uzbek",
-                        lambda text: spoken.append(text) or uzbek)
+    monkeypatch.setattr("controlwin.engine_live.iter_uzbek_pcm",
+                        lambda text: spoken.append(text) or iter([uzbek]))
     engine._content({"modelTurn": {"parts": [{"inlineData": {"data": base64.b64encode(gemini).decode()}}]}})
     engine._content({"outputTranscription": {"text": "YouTube ochildi"}, "turnComplete": True})
     _wait(lambda: spoken)
@@ -161,6 +201,88 @@ def test_prompt_asks_for_native_uzbek_pronunciation():
     assert "native Uzbek pronunciation" in text
     assert "screen" in text.casefold()
     assert "retry" in text.casefold() or "again" in text.casefold() or "not finished" in text.casefold()
+
+
+def test_prompt_asks_to_read_marked_text_aloud():
+    """Belgilangan joydagi matnni o'qish so'ralsa, yordamchi shu matnni ovoz chiqarib o'qiydi."""
+    text = system_prompt(Settings(), live=True, coords="norm").casefold()
+    assert "marked" in text or "close-up" in text
+    assert "read" in text
+    assert "aloud" in text or "speak the text" in text or "ovoz" in text
+    assert "longer" in text
+
+
+def test_live_marked_read_sends_a_closeup_of_the_region(monkeypatch):
+    """Belgilab o'qib ber deyilganda modelga belgilangan joyning yaqin rasmi ham boradi."""
+    import asyncio
+    from controlwin.select import selection_task
+
+    sent = []
+    full = type("F", (), {"signature": b"full", "b64": lambda self: "FULL"})()
+    close = type("F", (), {"signature": b"close", "b64": lambda self: "CLOSE"})()
+    engine = LiveEngine(_Session(), Settings().preset())
+    engine.executor.look = lambda: full
+    engine.executor.look_marked = lambda request: close
+    engine.executor.elements_text = lambda: ""
+    engine._send = lambda payload: sent.append(
+        payload["realtimeInput"]["video"]["data"] if "video" in payload.get("realtimeInput", {}) else payload
+    ) or asyncio.sleep(0)
+    engine._stop_speech = lambda: None
+    task = selection_task("shu matnni o'qib ber", "box", 238, 393, 923, 450)
+    asyncio.run(engine.send_text(task))
+    assert "FULL" in sent
+    assert "CLOSE" in sent
+    assert sent.index("FULL") < sent.index("CLOSE")
+    assert engine.last_signature == b"full"
+
+
+def test_live_reply_starts_speaking_before_the_whole_sentence_is_ready(monkeypatch):
+    """Uzun o'qib berish javobi butun gap tayyor bo'lishini kutmasdan ovoz chiqara boshlaydi."""
+    played = []
+    engine = LiveEngine(_Session(), Settings().preset())
+    engine.speaker.play = lambda pcm: played.append(pcm)
+
+    def chunks(text):
+        yield b"\x01\x00" * 40
+        yield b"\x02\x00" * 40
+
+    monkeypatch.setattr("controlwin.engine_live.iter_uzbek_pcm", chunks, raising=False)
+    monkeypatch.setattr("controlwin.engine_live.synthesize_uzbek",
+                        lambda text: (_ for _ in ()).throw(AssertionError("butun gap kutilmasin")))
+    engine._content({"outputTranscription": {"text": "Plan and Usage"}, "turnComplete": True})
+    _wait(lambda: played)
+    assert played[0] != b""
+    _wait(lambda: len(played) >= 2)
+
+
+def test_silent_pad_does_not_block_uzbek_voice_fallback(monkeypatch):
+    """Faqat jimlik bo'lagi chiqsa, javob zaxira ovozga o'tadi."""
+    fallback = b"\x33\x00" * 80
+    played = []
+    engine = LiveEngine(_Session(), Settings().preset())
+    engine.speaker.play = lambda pcm: played.append(pcm)
+
+    def chunks(text):
+        yield b"\0\0" * 1920
+        raise RuntimeError("mahalliy ovoz uzildi")
+
+    monkeypatch.setattr("controlwin.engine_live.iter_uzbek_pcm", chunks, raising=False)
+    monkeypatch.setattr("controlwin.engine_live.synthesize_uzbek", lambda text: fallback)
+    engine._content({"outputTranscription": {"text": "Plan and Usage"}, "turnComplete": True})
+    _wait(lambda: fallback in played)
+    assert fallback in played
+
+
+def test_long_text_is_spoken_in_full(monkeypatch):
+    """Uzun matn 500 belgidan kesilmasdan o'qiladi."""
+    asked = []
+    long_text = ("Plan and Usage " * 40).strip()
+    monkeypatch.setattr("controlwin.speech_local.synthesize_uzbek",
+                        lambda text: asked.append(text) or b"\x10\x00" * 48)
+    monkeypatch.setattr("controlwin.speech_local.play_pcm", lambda pcm: None)
+    speak(long_text)
+    _wait(lambda: asked)
+    assert asked == [long_text]
 
 
 def test_prompt_asks_for_everyday_spoken_uzbek():
@@ -207,6 +329,7 @@ def test_live_falls_back_when_uzbek_voice_is_unavailable(monkeypatch):
     def boom(text):
         raise RuntimeError("ovoz yo'q")
 
+    monkeypatch.setattr("controlwin.engine_live.iter_uzbek_pcm", boom)
     monkeypatch.setattr("controlwin.engine_live.synthesize_uzbek", boom)
     engine._content({"modelTurn": {"parts": [{"inlineData": {"data": base64.b64encode(gemini).decode()}}]}})
     engine._content({"outputTranscription": {"text": "YouTube ochildi"}, "turnComplete": True})

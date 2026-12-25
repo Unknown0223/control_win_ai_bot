@@ -8,6 +8,9 @@ websockets>=13.0
 sounddevice>=0.4.7
 edge-tts>=7.0
 miniaudio>=1.61
+gapiring>=0.2.1
+tokenizers>=0.20,<1
+onnxruntime>=1.23
 pypdf>=5.0
 uiautomation>=2.0.20; sys_platform == "win32"
 opencv-python-headless>=4.8; sys_platform == "win32"

@@ -76,7 +76,8 @@ Kuchliroq kalitga o'tish uchun sozlamalarda modelni tanlab, yangi kalitni qo'yas
 - **Ovoz egasi**: sozlamalar, Ovoz, «Ovozimni yozib olish». Ilova uchta gap chiqaradi. Har birini ovoz chiqarib o'qing. Gap tugaguncha kutadi, progress ko'rinadi. Keyin faqat shu ovoz buyruq beradi. Bu kompyuterda, AI tokensiz.
 - **Kamera**: avatar kameradagi yuzga qaraydi. Bu ham mahalliy, AI ga ketmaydi.
 - **Suhbat xotirasi**: oxirgi gaplar `.control-win/suhbat.jsonl` da saqlanadi va keyingi buyruqqa qo'shiladi. YouTube yoki brauzer ovozi brauzerning o'zidan sozlanadi; Windows karnayi faqat Windows ovozi so'ralganda o'zgaradi.
-- **Ovoz**: javoblar o'zbek neural ovoz (Madina) bilan aytiladi. Buning uchun internet kerak. Internet bo'lmasa Windows o'zidagi ovoz ishlatiladi.
+- **Belgilab o'qish**: ekranda joyni belgilab «o'qib ber» deng. Yordamchi shu joyning yaqin rasmini oladi va matnni ovoz chiqarib o'qiydi.
+- **Ovoz**: javoblar kompyuterdagi Gapiring o'zbek ovozi bilan aytiladi. Birinchi marta model (~346 MB) yuklanadi, keyin internetsiz ishlaydi. Gapiring ishlamasa Microsoft Madina ishlatiladi; u uchun internet kerak. Ikkalasi ham bo'lmasa Windows o'zidagi ovoz chiqadi. Gapiring by Gapi (https://gapi.uz), Kyutai Pocket TTS asosida, CC BY 4.0.
 - **Brauzer kengaytmasi**: soat yonidagi belgi, «Brauzer kengaytmasi». Chrome yoki Yandex kengaytmalar sahifasida dasturchi rejimini yoqing, «Yuklanmagan» ni bosing va ochilgan papkani tanlang. Shundan keyin sahifa tugmalari aniqroq bosiladi.
 
 ## Manba kodi
