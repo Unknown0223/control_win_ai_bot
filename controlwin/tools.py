@@ -6,7 +6,7 @@ import threading
 from datetime import datetime
 from typing import Any, Callable
 
-from . import desktop, guard, observe
+from . import desktop, guard, observe, tree
 from .browser_ext import browser_bridge
 from .config import Settings, data_dir
 from .control import Controller, Stopped, UserTakeover
@@ -25,10 +25,11 @@ def _tool(name: str, description: str, props: dict, required: list[str]) -> dict
 
 
 TOOLS = [
-    _tool("click", "Click at a point.",
-          {"x": _X, "y": _Y, "button": {"type": "string", "enum": ["left", "right", "middle"]},
+    _tool("click", "Click a numbered control, or a point if no number is given.",
+          {"element": {"type": "integer", "description": "number from the latest control list; prefer this over x,y"},
+           "x": _X, "y": _Y, "button": {"type": "string", "enum": ["left", "right", "middle"]},
            "count": {"type": "integer", "description": "2 = double click, 3 = select line"},
-           "intent": _INTENT, "risky": _RISKY, "in_zoom": _ZOOM}, ["x", "y", "intent"]),
+           "intent": _INTENT, "risky": _RISKY, "in_zoom": _ZOOM}, ["intent"]),
     _tool("type_text", "Type text into the focused field. Click the field first.",
           {"text": {"type": "string"}, "press_enter": {"type": "boolean"},
            "clear_first": {"type": "boolean", "description": "select all and replace existing text"},
@@ -55,6 +56,8 @@ TOOLS = [
     _tool("page_scroll", "Scroll the web page itself, not the desktop.",
           {"direction": {"type": "string", "enum": ["up", "down"]},
            "amount": {"type": "integer", "description": "1-12"}}, ["direction"]),
+    _tool("look", "Take a screenshot when the control list is not enough, for example a canvas, photo, or game.",
+          {}, []),
     _tool("zoom", "Get an enlarged picture around a point. Use it before clicking small or dense controls.",
           {"x": _X, "y": _Y}, ["x", "y"]),
     _tool("wait", "Wait for something to load.", {"seconds": {"type": "number"}}, ["seconds"]),
@@ -107,6 +110,10 @@ class Executor:
         self.mapper = Mapper()
         self.zoom_image = None
         self.request = ""
+        self.controls: list[tree.Control] = []
+        self.visible: list[tree.Control] = []
+        self.want_screenshot = False
+        self._screen_xy: tuple[int, int] | None = None
         self._log_lock = threading.Lock()
 
     def look(self):
@@ -124,6 +131,7 @@ class Executor:
         """Oynalar ro'yxati va tugmalarning aniq joyi. Rasm faqat faol monitorniki."""
         frame = self.mapper.frame
         elements = desktop.ui_elements()
+        self.controls = tree.number_controls(elements)
         tabs = desktop.browser_tabs()
         tab_lines = []
         for name, px, py in tabs:
@@ -135,13 +143,13 @@ class Executor:
         parts = [observe.snapshot(self.screen, tabs=tab_lines)]
         if frame is None:
             return parts[0]
-        rows = []
-        for role, name, px, py in elements:
-            if frame.left <= px < frame.left + frame.width and frame.top <= py < frame.top + frame.height:
-                x, y = self.mapper.to_model(px, py)
-                rows.append(f"{role} \"{name}\" ({x},{y})")
+        self.visible = [item for item in self.controls
+                        if frame.left <= item.x < frame.left + frame.width
+                        and frame.top <= item.y < frame.top + frame.height]
+        rows = tree.format_controls(self.visible, self.mapper.to_model)
         if rows:
-            parts.append("Controls in the active window with exact centers:\n" + "\n".join(rows))
+            parts.append("Controls in the active window. Click by the number, not by guessing coordinates:\n"
+                         + "\n".join(rows))
         page = page_hint()
         if page:
             parts.append(page)
@@ -149,15 +157,23 @@ class Executor:
 
     def run(self, name: str, args: dict[str, Any] | None) -> dict:
         args = dict(args or {})
+        self._screen_xy = None
         if name not in TOOL_NAMES:
             return {"status": "error", "message": f"unknown tool {name}"}
         window = desktop.active_window() if name in SCREEN_ACTIONS else ""
         args.pop("target", None)
+        if name == "click" and args.get("element") is not None:
+            try:
+                self._aim_element(args)
+            except (KeyError, ValueError, TypeError) as error:
+                result = {"status": "error", "message": str(error)}
+                self._log(name, args, window, guard.Verdict(guard.ALLOW, ""), result)
+                return result
         if name in ("click", "drag"):
             try:
-                self._make_room(name, args)     # orol turgan joyda emas, haqiqiy ilovadagi tugma nomi kerak
-                args["target"] = desktop.element_at(
-                    *self.mapper.to_screen(args["x"], args["y"], bool(args.get("in_zoom"))))
+                if not self.settings.dry_run:
+                    self._make_room(name, args)     # orol turgan joyda emas, haqiqiy ilovadagi tugma nomi kerak
+                args["target"] = desktop.element_at(*self._screen_point(args))
             except (KeyError, ValueError, TypeError):
                 pass        # noto'g'ri koordinata: xabarni _execute qaytaradi
         verdict = guard.check(name, args, window, self.request)
@@ -167,6 +183,9 @@ class Executor:
             result = {"status": "blocked", "message": "Blocked by the safety guard. Do not retry or work around it."}
         elif verdict.level == guard.CONFIRM and self.settings.confirm_risky and not self._ask(verdict.reason):
             result = {"status": "denied", "message": "The user declined this action. Do not retry it; call done."}
+        elif self.settings.dry_run and name in SCREEN_ACTIONS:
+            result = {"status": "ok", "dry_run": True,
+                      "message": "Dry run: the action was planned and not performed."}
         else:
             try:
                 if name in SCREEN_ACTIONS:
@@ -188,12 +207,30 @@ class Executor:
         self._log(name, args, window, verdict, result)
         return result
 
+    def _aim_element(self, args: dict) -> None:
+        """Raqamli tugmani qayta o'qiydi. Nomi o'zgargan bo'lsa bosilmaydi."""
+        number = int(args["element"])
+        cached = tree.find_control(self.controls, number)
+        if cached is None:
+            raise ValueError(f"element {number} is not in the latest control list; read the window again")
+        fresh = tree.refresh_control(cached, tree.number_controls(desktop.ui_elements()))
+        if fresh is None:
+            raise ValueError(f'element {number} "{cached.name}" changed or disappeared; read the window again')
+        args["x"], args["y"] = self.mapper.to_model(fresh.x, fresh.y)
+        args["in_zoom"] = False
+        args["target"] = fresh.name
+        self._screen_xy = (fresh.x, fresh.y)
+
+    def _screen_point(self, args: dict, kx: str = "x", ky: str = "y") -> tuple[int, int]:
+        if kx == "x" and self._screen_xy is not None:
+            return self._screen_xy
+        return self.mapper.to_screen(args[kx], args[ky], bool(args.get("in_zoom")))
+
     def _make_room(self, name: str, args: dict) -> None:
         """O'z orolimizni bosib qo'ymaslik uchun u nishon ustidan suriladi."""
-        zoomed = bool(args.get("in_zoom"))
-        self.hooks.make_room(*self.mapper.to_screen(args["x"], args["y"], zoomed))
+        self.hooks.make_room(*self._screen_point(args))
         if name == "drag":
-            self.hooks.make_room(*self.mapper.to_screen(args["x2"], args["y2"], zoomed))
+            self.hooks.make_room(*self.mapper.to_screen(args["x2"], args["y2"], bool(args.get("in_zoom"))))
 
     def _ask(self, reason: str) -> bool:
         approved = self.hooks.confirm(reason)
@@ -206,7 +243,7 @@ class Executor:
 
     def _execute(self, name: str, args: dict) -> dict | None:
         c = self.controller
-        point = lambda kx="x", ky="y": self.mapper.to_screen(args[kx], args[ky], bool(args.get("in_zoom")))
+        point = lambda kx="x", ky="y": self._screen_point(args, kx, ky)
         intent = str(args.get("intent") or "").strip()
         if intent:
             self.hooks.status(intent)
@@ -260,6 +297,9 @@ class Executor:
         elif name == "page_scroll":
             amount = min(max(int(args.get("amount") or 3), 1), 12)
             return _page("scroll", {"direction": args.get("direction") or "down", "amount": amount})
+        elif name == "look":
+            self.want_screenshot = True
+            return {"status": "ok", "message": "Screenshot attached."}
         elif name == "zoom":
             return self._zoom(*point())
         elif name == "wait":

@@ -11,6 +11,7 @@ from .engine_live import needs_continue, needs_retry
 from .memory import recent_text, remember
 from .prompt import system_prompt
 from .providers import ProviderError, make_provider, transcribe
+from .observe import attach_screenshot
 from .tools import SCREEN_ACTIONS
 
 
@@ -155,13 +156,21 @@ class StepEngine:
                     [await asyncio.to_thread(self.executor.look_stable)])
                 continue
             if finished:
-                self.provider.add_results(results, "Task closed.", [])
+                shots = []
+                if self.executor.want_screenshot:
+                    shots = [await asyncio.to_thread(self.executor.look_stable)]
+                    self.executor.want_screenshot = False
+                self.provider.add_results(results, "Task closed.", shots)
                 return
             frame = await asyncio.to_thread(self.executor.look_stable)
             hint = await asyncio.to_thread(self.executor.elements_text)
             extra = self.s.take_texts()
             said = "\n".join(f"New instruction from the user: {t}" for t in extra)
-            # Ketma-ketlik bitta xabarda: amallar, oyna ro'yxati, faol monitorning bitta rasmi.
-            shots = [frame] + frames[:1]
+            asked = self.executor.want_screenshot
+            self.executor.want_screenshot = False
+            send = attach_screenshot(has_controls=bool(self.executor.visible), asked_look=asked,
+                                     zoomed=bool(frames), first=False)
+            # Daraxt yetarli bo'lsa rasm yuborilmaydi; kadr koordinata uchun mahalliy qoladi.
+            shots = ([frame] if send else []) + frames[:1]
             self.provider.add_results(results, "\n".join(x for x in (note, said, hint) if x), shots)
         self.s.message(f"{self.s.settings.max_steps} qadamdan keyin to'xtadim. Davom ettirish uchun \"davom et\" deb yozing.")

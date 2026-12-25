@@ -87,7 +87,9 @@ def test_settings_roundtrip_and_broken_file():
     s.save()
     assert Settings.load() == s
     (data_dir() / "config.json").write_text("{buzilgan", "utf-8")
-    assert Settings.load() == Settings()
+    broken = Settings.load()
+    assert broken.keys == {"openai": "k"}
+    assert broken.provider == "gemini_live"
     assert not Settings().ready() and Settings(keys={"gemini": "k"}).ready()
     assert Settings(provider="custom", models={"custom": "qwen"}).ready()
 

@@ -127,6 +127,7 @@ class Settings:
     headphones: bool = False       # naushnik bo'lsa AI gapirayotganda ham mikrofon ochiq
     voice_name: str = "Kore"
     confirm_risky: bool = True
+    dry_run: bool = False          # amallar bajarilmaydi, faqat reja qaytadi
     save_log: bool = True
     max_steps: int = 40
     custom_instructions: str = ""
@@ -184,17 +185,31 @@ class Settings:
     @classmethod
     def load(cls) -> "Settings":
         path = data_dir() / "config.json"
+        from . import vault
         if not path.exists():
-            return cls()
+            settings = cls()
+            settings.keys = vault.load_all()
+            return settings
         try:
             raw = json.loads(path.read_text("utf-8"))
         except (OSError, ValueError):
             path.replace(path.with_suffix(".buzilgan.json"))
-            return cls()
+            settings = cls()
+            settings.keys = vault.load_all()
+            return settings
         if raw.get("background") == "#14161c" and raw.get("text_color") == "#f4f5f7":
             del raw["background"], raw["text_color"]        # birinchi versiyaning standart ranglari
         known = {f.name for f in fields(cls)}
         settings = cls(**{k: v for k, v in raw.items() if k in known})
+        stored = vault.load_all()
+        leaked = {k: v for k, v in (settings.keys or {}).items() if v}
+        if leaked:
+            stored.update(leaked)
+            vault.save_all(stored)
+            settings.keys = stored
+            settings.save()
+        elif stored:
+            settings.keys = stored
         if settings.provider not in PRESETS:
             settings.provider = "gemini_live"
         if settings.speed not in SPEEDS:
@@ -209,9 +224,13 @@ class Settings:
         return settings
 
     def save(self) -> None:
+        from . import vault
+        vault.save_all(self.keys or {})
         path = data_dir() / "config.json"
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(asdict(self), ensure_ascii=False, indent=2), "utf-8")
+        payload = asdict(self)
+        payload["keys"] = {}
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), "utf-8")
         try:
             tmp.chmod(0o600)
         except OSError:

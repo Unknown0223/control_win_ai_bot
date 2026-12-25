@@ -7,7 +7,7 @@ SetCompressor /SOLID lzma
 !include "MUI2.nsh"
 
 !define NOM "Control Win"
-!define VERSIYA "2.1.18"
+!define VERSIYA "2.2.0"
 !define KALIT "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NOM}"
 
 Name "${NOM}"
@@ -21,7 +21,7 @@ ShowInstDetails nevershow
 ShowUninstDetails nevershow
 ManifestDPIAware true
 
-VIProductVersion "2.1.18.0"
+VIProductVersion "2.2.0.0"
 VIAddVersionKey "ProductName" "${NOM}"
 VIAddVersionKey "FileDescription" "${NOM} o'rnatuvchisi"
 VIAddVersionKey "FileVersion" "${VERSIYA}"

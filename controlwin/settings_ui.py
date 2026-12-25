@@ -350,6 +350,8 @@ class SettingsDialog(QDialog):
         self.hotkey.keySequenceChanged.connect(lambda: self._hotkey_changed())
         self.confirm = QCheckBox(tr("confirm", self.lang))
         self.confirm.setChecked(self.settings.confirm_risky)
+        self.dry_run = QCheckBox(tr("dry_run", self.lang))
+        self.dry_run.setChecked(self.settings.dry_run)
         self.autostart = QCheckBox(tr("autostart", self.lang))
         self.autostart.setChecked(desktop.autostart())
         self.autostart.setVisible(desktop.can_autostart())
@@ -362,6 +364,7 @@ class SettingsDialog(QDialog):
         self.speed_label = speed_item.widget() if speed_item else None
         body.addLayout(form)
         body.addWidget(self.confirm)
+        body.addWidget(self.dry_run)
         body.addWidget(self.autostart)
         body.addSpacing(6)
         self.control_note = _note(tr("control_note", self.lang))
@@ -693,7 +696,8 @@ class SettingsDialog(QDialog):
                       base_urls=clean(self._urls), coords=clean(self._coords),
                       speed=self.speeds.checkedButton().property("name"), hotkey=self._hotkey() or DEFAULT_HOTKEY,
                       voice_reply=self.voice.isChecked(), headphones=self.phones.isChecked(),
-                      confirm_risky=self.confirm.isChecked(), fallback=self.fallback.isChecked(),
+                      confirm_risky=self.confirm.isChecked(), dry_run=self.dry_run.isChecked(),
+                      fallback=self.fallback.isChecked(),
                       save_log=self.log.isChecked(), custom_instructions=self.custom.toPlainText().strip(),
                       avatar_shape=self._shape, avatar_color=self._color, hide_fullscreen=self.fullscreen.isChecked(),
                       island_skin=self._skin, show_clock=self.clock.isChecked(),
@@ -755,6 +759,7 @@ class SettingsDialog(QDialog):
         if self.speed_label:
             self.speed_label.setText(tr("speed", lang))
         self.confirm.setText(tr("confirm", lang))
+        self.dry_run.setText(tr("dry_run", lang))
         self.autostart.setText(tr("autostart", lang))
         self.control_note.setText(tr("control_note", lang))
         self.head_mic.setText(tr("page_mic", lang))

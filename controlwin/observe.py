@@ -153,3 +153,8 @@ def snapshot(screen, tabs: list[str] | None = None) -> str:
     windows = list_windows(monitors)
     active = monitor_index(monitors, screen.monitor())
     return desktop_report(monitors, windows, active, tabs=tabs)
+
+
+def attach_screenshot(*, has_controls: bool, asked_look: bool, zoomed: bool, first: bool) -> bool:
+    """Rasm: birinchi kadr, zoom, look, yoki daraxt bo'sh bo'lsa."""
+    return first or asked_look or zoomed or not has_controls

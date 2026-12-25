@@ -218,7 +218,8 @@ def test_first_start_settings(tmp_path):
         time.sleep(0.8)
         shot("7-sozlama")
         me.hotkey("enter")
-        until(lambda: json.loads((home / "config.json").read_text())["keys"] == {"gemini": "AIza-sinov-kaliti"})
+        until(lambda: json.loads((home / "kalitlar.json").read_text()).get("gemini") == "AIza-sinov-kaliti"
+              and not json.loads((home / "config.json").read_text()).get("keys"))
         time.sleep(0.5)
         shot("8-tayyor")
         second = subprocess.Popen([sys.executable, "-m", "controlwin"], cwd=Path(__file__).parent.parent,

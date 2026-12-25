@@ -54,7 +54,9 @@ Kuchliroq kalitga o'tish uchun sozlamalarda modelni tanlab, yangi kalitni qo'yas
 - Xabar yuborish, o'chirish, to'lash va terminal buyruqlaridan oldin sizdan so'raydi. Diskni formatlash kabi buyruqlar doim bloklanadi. Bu tekshiruv kodda, AI'ga bog'liq emas.
 - Tekshiruv so'z va oyna nomlariga qaraydi, shuning uchun 100% kafolat emas. Bank, parol va muhim hujjatlar ochiq turganda ishlatmang.
 - Ish paytida ekraningiz tasviri (mikrofon yoqilsa ovozingiz ham) siz tanlagan AI xizmatiga ketadi. **Gemini'ning bepul tarifida Google bu ma'lumotdan foydalanishi va uni odamlar ko'rib chiqishi mumkin** (Yevropa Ittifoqi, Britaniya va Shveytsariyada qoidalar boshqacha).
-- Kalit, sozlama va amallar jurnali faqat kompyuteringizda: foydalanuvchi papkangizdagi `.control-win` ichida. Kalit u yerda oddiy matnda turadi, papkani hech kimga bermang.
+- Kalit, sozlama va amallar jurnali faqat kompyuteringizda. API kalit Windows kalit omborida (Credential Manager) saqlanadi, `config.json` ichida ochiq turmaydi. Eski ochiq kalit birinchi ochilishda omborga ko'chiriladi.
+- Faol oynadagi tugmalar raqamlanadi. Yordamchi imkon qadar shu raqam bilan bosadi va bosishdan oldin tugmani qayta o'qiydi. Daraxt yetarli bo'lsa, har qadamda skrinshot yuborilmaydi. Rasm kerak bo'lsa `look` chaqiriladi.
+- Sozlamalar, Boshqaruv: **Sinov rejimi** yoqilsa, sichqoncha va klaviatura ishlatilmaydi, faqat reja qaytadi.
 
 ## Muammo bo'lsa
 

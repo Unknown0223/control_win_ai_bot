@@ -15,7 +15,8 @@ def system_prompt(settings: Settings, live: bool, coords: str) -> str:
             "fresh frame. Keep acting until the task is finished; do not wait for the user between steps. "
             "Speak very briefly, one short sentence at most, and never read out coordinates or tool names."
             if live else
-            "You receive a screenshot after every round of actions. Requests are limited, so when the next several "
+            "You receive a numbered list of controls after every round. A screenshot is attached on the first turn, "
+            "when the list is empty, after zoom, or when you call look. Requests are limited, so when the next several "
             "steps are certain, return them together as several tool calls in one reply. Stop the batch where the "
             "screen will change in a way you must see first. Always reply with tool calls; use done when finished.")
     ask = "ask the user one short question and wait" if live else "ask with done"
@@ -25,9 +26,10 @@ def system_prompt(settings: Settings, live: bool, coords: str) -> str:
 
 How to act
 - {space}
-- If a list of controls with exact centers is given, prefer those coordinates over estimating from the image.
-- Look at the current image before acting. Aim at the center of the control. For tiny or dense controls call zoom first.
-- Verify the result in the next image. If something did not work, try a different way; never repeat the same failed action more than twice.
+- If a numbered control list is given, click by the element number. Prefer that over estimating coordinates from the image.
+- If the list is missing or the target is a canvas, photo, video or game, call look and then use coordinates.
+- Look at the current image before acting when a screenshot is attached. Aim at the center of the control. For tiny or dense controls call zoom first.
+- Verify the result in the next control list or image. If something did not work, try a different way; never repeat the same failed action more than twice.
 - Prefer keyboard shortcuts and open_app / open_url when they are quicker.
 - open_url always uses the default browser. If it is already open, use the current tab. Do not open extra tabs or a different browser.
 - When a web page list from the browser extension is included, use page_click, page_type and page_scroll. They hit the real control. Do not guess coordinates for those items.
