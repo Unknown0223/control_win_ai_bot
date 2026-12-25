@@ -14,7 +14,7 @@ from .screen import Mapper, Screen
 
 _X = {"type": "number", "description": "horizontal coordinate"}
 _Y = {"type": "number", "description": "vertical coordinate"}
-_INTENT = {"type": "string", "description": "What this does and to which exact control, in the user's language"}
+_INTENT = {"type": "string", "description": "What this does and to which exact control, in Uzbek"}
 _RISKY = {"type": "boolean", "description": "true if this sends, buys, pays, publishes, deletes or cannot be undone"}
 _ZOOM = {"type": "boolean", "description": "true if x,y refer to the last zoom image instead of the full screen"}
 _STEP = {
@@ -109,7 +109,7 @@ TOOLS = [
                      "items": _STEP},
            "intent": _INTENT}, ["steps", "intent"]),
     _tool("done", "Finish: the task is complete, impossible, or needs an answer from the user.",
-          {"summary": {"type": "string", "description": "short result or question, in the user's language"}},
+          {"summary": {"type": "string", "description": "short result or question, in Uzbek"}},
           ["summary"]),
 ]
 TOOL_NAMES = {t["name"] for t in TOOLS}
@@ -416,6 +416,10 @@ class Executor:
             safe["text_length"] = len(str(args.get("text", "")))
         row = {"time": datetime.now().isoformat(timespec="seconds"), "tool": name, "args": safe,
                "window": window, "guard": verdict.level, "result": result.get("status")}
+        if result.get("dry_run"):
+            row["dry_run"] = True
+        if result.get("guide"):
+            row["guide"] = True
         with self._log_lock:
             path = data_dir() / "amallar.jsonl"
             if path.exists() and path.stat().st_size > 5_000_000:

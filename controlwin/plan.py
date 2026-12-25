@@ -20,6 +20,14 @@ def run_steps(executor, steps) -> dict:
             return {"status": "error", "message": f"step {index} tool {tool} is not allowed", "done": done}
         result = executor.run(tool, step.get("args") or {})
         done.append({"tool": tool, "status": result.get("status")})
+        if result.get("dry_run") or result.get("guide"):
+            blocked = {"status": "ok", "done": done,
+                       "message": result.get("message") or "The action was not performed."}
+            if result.get("dry_run"):
+                blocked["dry_run"] = True
+            if result.get("guide"):
+                blocked["guide"] = True
+            return blocked
         if result.get("status") != "ok":
             return {"status": result.get("status") or "error",
                     "message": result.get("message") or f"step {index} failed",

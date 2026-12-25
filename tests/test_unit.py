@@ -82,6 +82,18 @@ def test_difference():
 
 
 # --- sozlamalar ------------------------------------------------------------------------
+def test_blocked_action_mode_is_announced():
+    """Sinov yoki ko'rsatish rejimi yoqilgan bo'lsa, foydalanuvchi buni ko'radi."""
+    from controlwin.config import action_mode_notice
+    assert action_mode_notice(Settings(), "uz") == ""
+    dry = action_mode_notice(Settings(dry_run=True), "uz")
+    guide = action_mode_notice(Settings(guide_mode=True), "uz")
+    assert "sinov" in dry.casefold() or "bajarilmaydi" in dry.casefold()
+    assert "ko'rsat" in guide.casefold() or "bosilmaydi" in guide.casefold()
+    both = action_mode_notice(Settings(dry_run=True, guide_mode=True), "uz")
+    assert both == dry
+
+
 def test_settings_roundtrip_and_broken_file():
     s = Settings(provider="openai", keys={"openai": "k"}, speed="tez")
     s.save()

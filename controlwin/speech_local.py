@@ -1,6 +1,7 @@
 """Mahalliy ovoz: ismni aniqlash, matnga o'girish va o'zbekcha javob aytish."""
 from __future__ import annotations
 
+import os
 import re
 import sys
 import tempfile
@@ -161,9 +162,18 @@ def prepare_local_speech(text: str) -> str:
     return spoken
 
 
+def ensure_stdio() -> None:
+    """Oynali yig'ilishda stdout va stderr None bo'ladi. tqdm shu yerda yozishga urinib yiqiladi."""
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
+
 def _engine():
     """Gapiring Large bir marta yuklanadi. Keyingi javoblar shu modeldan chiqadi."""
     global _ENGINE
+    ensure_stdio()
     with _ENGINE_LOCK:
         if _ENGINE is None:
             from gapiring import Gapiring

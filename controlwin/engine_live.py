@@ -118,7 +118,14 @@ class LiveEngine:
             "generationConfig": generation,
             "systemInstruction": {"parts": [{"text": system_prompt(self.s.settings, True, self.preset["coords"])}]},
             "tools": [{"functionDeclarations": tools}],
-            "inputAudioTranscription": {}, "outputAudioTranscription": {},
+            "inputAudioTranscription": {
+                "languageCodes": ["uz-UZ"],
+                "customVocabulary": [
+                    "Yordamchi", "qo'yib ber", "o'qib ber", "ochib ber", "yopib qo'y",
+                    "to'xtat", "YouTube", "Telegram",
+                ],
+            },
+            "outputAudioTranscription": {},
             "contextWindowCompression": window,
             "sessionResumption": {"handle": self.handle} if self.handle else {},
         }}

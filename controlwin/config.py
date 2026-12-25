@@ -80,6 +80,16 @@ def _adopt_old_folder(path: Path) -> None:
         shutil.copy2(old / "config.json", path / "config.json")
 
 
+def action_mode_notice(settings: "Settings", lang: str = "uz") -> str:
+    """Sinov yoki ko'rsatish rejimi yoqilgan bo'lsa, orolda ko'rinadigan ogohlantirish."""
+    from .i18n import tr
+    if settings.dry_run:
+        return tr("dry_run_on", lang)
+    if settings.guide_mode:
+        return tr("guide_on", lang)
+    return ""
+
+
 def data_dir() -> Path:
     override = os.environ.get("CONTROLWIN_HOME")
     path = Path(override) if override else Path.home() / ".control-win"

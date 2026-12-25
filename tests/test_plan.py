@@ -57,6 +57,18 @@ def _executor(monkeypatch, windows):
     return executor
 
 
+def test_run_plan_in_dry_run_does_not_say_the_plan_finished(monkeypatch):
+    executor = _executor(monkeypatch, [[("tugma", "Saqlash", 60, 30)]])
+    executor.settings.dry_run = True
+    result = executor.run("run_plan", {
+        "intent": "Saqlash",
+        "steps": [{"tool": "click", "args": {"element": 1, "intent": "Saqlash"}}],
+    })
+    assert result.get("dry_run") is True
+    assert "not performed" in (result.get("message") or "").casefold()
+    assert executor.controller.clicks == []
+
+
 def test_run_plan_stops_when_the_check_text_is_missing(monkeypatch):
     executor = _executor(monkeypatch, [
         [("tugma", "Saqlash", 60, 30)],

@@ -103,6 +103,25 @@ def test_dry_run_does_not_click(monkeypatch):
     assert executor.controller.clicks == []
 
 
+def test_dry_run_log_says_the_click_was_not_performed(monkeypatch, tmp_path):
+    monkeypatch.setenv("CONTROLWIN_HOME", str(tmp_path))
+    monkeypatch.setattr("controlwin.tools.desktop.ui_elements",
+                        lambda: [("tugma", "Saqlash", 60, 30)])
+    monkeypatch.setattr("controlwin.tools.desktop.browser_tabs", lambda: [])
+    monkeypatch.setattr("controlwin.tools.observe.snapshot", lambda screen, tabs=None: "windows")
+    monkeypatch.setattr("controlwin.tools.desktop.active_window", lambda: "Bloknot")
+    monkeypatch.setattr("controlwin.tools.desktop.element_at", lambda x, y: "Saqlash")
+    executor = Executor(Settings(save_log=True, confirm_risky=False, dry_run=True),
+                        Hooks(), Screen(), FakeController())
+    executor.mapper.frame = _frame()
+    executor.mapper.mode = "norm"
+    executor.elements_text()
+    executor.run("click", {"element": 1, "intent": "Saqlash tugmasini bosaman"})
+    row = (tmp_path / "amallar.jsonl").read_text(encoding="utf-8")
+    assert '"dry_run": true' in row
+    assert executor.controller.clicks == []
+
+
 def test_dry_run_does_not_move_the_island(monkeypatch):
     monkeypatch.setattr("controlwin.tools.desktop.ui_elements",
                         lambda: [("tugma", "Saqlash", 60, 30)])

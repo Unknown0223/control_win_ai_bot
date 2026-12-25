@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QSy
 from . import desktop
 from .browser_ext import browser_bridge, install_extension
 from .camera_gaze import camera_should_run, start as start_camera, stop as stop_camera
-from .config import Settings, data_dir, hotkey_label
+from .config import Settings, action_mode_notice, data_dir, hotkey_label
 from .i18n import settings_lang, tr
 from .control import HumanWatcher
 from .island import Island
@@ -318,7 +318,8 @@ class App(QObject):
             self.show()
             name = self.settings.wake_name or "Yordamchi"
             lang = settings_lang(self.settings.ui_lang)
-            self.island.set_message(tr("ready", lang, name=name, hotkey=hotkey_label(self.settings.hotkey)))
+            notice = action_mode_notice(self.settings, lang)
+            self.island.set_message(notice or tr("ready", lang, name=name, hotkey=hotkey_label(self.settings.hotkey)))
 
     # --- seans -----------------------------------------------------------------------
     def _ensure_session(self) -> bool:
@@ -331,6 +332,9 @@ class App(QObject):
             self.session.join(3)
         self.session = Session(self.settings, self.bridge, self.bridge, self.screen)
         self.session.start()
+        notice = action_mode_notice(self.settings, settings_lang(self.settings.ui_lang))
+        if notice:
+            self.island.set_message(notice)
         return True
 
     def submit(self, text: str) -> None:
@@ -571,7 +575,9 @@ class App(QObject):
 
 
 def main() -> int:
+    from .speech_local import ensure_stdio
     from .screen import make_dpi_aware
+    ensure_stdio()
     make_dpi_aware()
     if "--tekshir" in sys.argv:
         from .diag import save_report

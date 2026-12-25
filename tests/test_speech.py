@@ -64,6 +64,17 @@ def test_local_reply_is_spoken_with_uzbek_neural_voice(monkeypatch):
     assert played and played[0]
 
 
+def test_windowed_build_can_print_progress_without_a_console(monkeypatch):
+    """Oynali dasturda konsol yo'q: ovoz modeli progress yozayotganda yiqilmasin."""
+    import sys
+    from controlwin.speech_local import ensure_stdio
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    ensure_stdio()
+    sys.stdout.write("ok")
+    sys.stderr.write("ok")
+
+
 def test_uzbek_synthesis_prefers_local_gapiring_voice(monkeypatch):
     """Javob internetdagi Madina emas, kompyuterdagi o'zbek ovoz bilan chiqadi."""
     local = b"\x30\x00" * 240
@@ -177,6 +188,15 @@ def test_live_setup_asks_for_uzbek_speech():
     assert speech["languageCode"] == "uz"
 
 
+def test_live_setup_hears_uzbek_instead_of_guessing_the_language():
+    """Ovoz avtomatik til taxminida turkcha yoki portugalcha bo'lib qolmasin."""
+    heard = LiveEngine(_Session(), Settings().preset()).setup()["setup"]["inputAudioTranscription"]
+    assert "uz-UZ" in heard.get("languageCodes", [])
+    words = " ".join(heard.get("customVocabulary") or []).casefold()
+    assert "yordamchi" in words
+    assert "qo'yib ber" in words or "qoyib ber" in words
+
+
 def test_live_reply_is_spoken_with_uzbek_voice(monkeypatch):
     """Jonli javob Gemini chet el ovozi bilan emas, o'zbek neural ovoz bilan chiqadi."""
     gemini = b"\x11\x00" * 120
@@ -201,6 +221,23 @@ def test_prompt_asks_for_native_uzbek_pronunciation():
     assert "native Uzbek pronunciation" in text
     assert "screen" in text.casefold()
     assert "retry" in text.casefold() or "again" in text.casefold() or "not finished" in text.casefold()
+
+
+def test_prompt_keeps_uzbek_when_the_transcript_looks_foreign():
+    """Eshitilgan matn turkcha yoki portugalcha chiqsa ham javob o'zbekcha qoladi."""
+    text = system_prompt(Settings(), live=True, coords="norm").casefold()
+    assert "always answer in uzbek" in text or "always reply in uzbek" in text
+    assert "turkish" in text or "portuguese" in text
+    assert "do not switch to english" in text or "never switch to english" in text
+
+
+def test_prompt_does_not_treat_a_blocked_action_as_done():
+    """Sinov yoki ko'rsatish rejimida amal bajarilmaganini aytadi, qo'ydim demaydi."""
+    text = system_prompt(Settings(), live=True, coords="norm").casefold()
+    assert "dry_run" in text or "dry run" in text
+    assert "guide" in text
+    assert "not performed" in text or "was not performed" in text
+    assert "do not say" in text or "never say" in text
 
 
 def test_prompt_asks_to_read_marked_text_aloud():

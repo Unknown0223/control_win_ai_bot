@@ -23,7 +23,7 @@ def handle(message: dict, executor: Executor) -> dict:
         return {"jsonrpc": "2.0", "id": ident,
                 "result": {"protocolVersion": "2024-11-05",
                            "capabilities": {"tools": {}},
-                           "serverInfo": {"name": "control-win", "version": "2.3.2"}}}
+                           "serverInfo": {"name": "control-win", "version": "2.3.5"}}}
     if method == "tools/list":
         return {"jsonrpc": "2.0", "id": ident, "result": {"tools": MCP_TOOLS}}
     if method == "tools/call":
