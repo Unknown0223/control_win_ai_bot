@@ -1,9 +1,10 @@
-"""Mahalliy ovoz: ismni aniqlash va matnga o'girish. AI chaqirilmaydi."""
+"""Mahalliy ovoz: ismni aniqlash, matnga o'girish va o'zbekcha javob aytish."""
 from __future__ import annotations
 
 import re
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 _PUNCT = re.compile(r"[^\w\s]+", re.UNICODE)
@@ -100,15 +101,123 @@ def _sapi_file(path: Path) -> str:
         return ""
 
 
-def speak(text: str) -> None:
-    """Javobni mahalliy ovoz bilan aytadi. AI chaqirilmaydi."""
+UZBEK_VOICE = "uz-UZ-MadinaNeural"
+SPEAK_RATE = "+0%"
+SPEAK_PITCH = "+0Hz"
+_OKINA = "\u02bb"          # oʻ / gʻ
+_TUTUQ = "\u02bc"         # maʼlumot
+_APOSTROPHES = "'`´ʻʼ‘’"
+_CYR_SPEAK = (
+    ("ё", "yo"), ("ю", "yu"), ("я", "ya"), ("ў", "o" + _OKINA), ("қ", "q"), ("ғ", "g" + _OKINA),
+    ("ҳ", "h"), ("ч", "ch"), ("ш", "sh"), ("щ", "sh"), ("ц", "ts"), ("ж", "j"),
+    ("а", "a"), ("б", "b"), ("в", "v"), ("г", "g"), ("д", "d"), ("е", "e"), ("з", "z"),
+    ("и", "i"), ("й", "y"), ("к", "k"), ("л", "l"), ("м", "m"), ("н", "n"), ("о", "o"),
+    ("п", "p"), ("р", "r"), ("с", "s"), ("т", "t"), ("у", "u"), ("ф", "f"), ("х", "x"),
+    ("ъ", _TUTUQ), ("ы", "i"), ("ь", ""), ("э", "e"),
+)
+
+
+def prepare_uzbek_speech(text: str) -> str:
+    """TTS o'/g' ni butun harf deb o'qishi uchun matnni tozalaydi."""
     text = (text or "").strip()
-    if sys.platform != "win32" or not text:
+    if not text:
+        return ""
+    if re.search(r"[ўқғҳЎҚҒҲ]|[А-Яа-яЁё]", text):
+        folded = text
+        for src, dst in _CYR_SPEAK:
+            folded = folded.replace(src, dst).replace(src.upper(), dst)
+        text = folded
+    chars = []
+    for index, char in enumerate(text):
+        if char not in _APOSTROPHES:
+            chars.append(char)
+            continue
+        prev = text[index - 1] if index else ""
+        chars.append(_OKINA if prev.lower() in "og" else _TUTUQ)
+    text = re.sub(r"\s+", " ", "".join(chars)).strip()
+    text = re.sub(r"\bYouTube\b", "Yutub", text, flags=re.I)
+    text = re.sub(r"\bGoogle\b", "Gugl", text, flags=re.I)
+    text = re.sub(r"\bushbu\b", "bu", text, flags=re.I)
+    text = re.sub(r"\bmazkur\b", "bu", text, flags=re.I)
+    text = re.sub(r"\bamalga oshirildi\b", "bajarildi", text, flags=re.I)
+    mark = "[" + _OKINA + _TUTUQ + "']"
+    text = re.sub(r"\bfaoliyatimni to" + mark + r"xtataman\b", "to" + _OKINA + "xtadim", text, flags=re.I)
+    text = re.sub(r"\bqo" + mark + r"ymoqchiman\b", "qo" + _OKINA + "yaman", text, flags=re.I)
+    if text and text[-1] not in ".!?":
+        text += "."
+    return text
+
+
+def fetch_uzbek_mp3(text: str, voice: str = UZBEK_VOICE) -> bytes:
+    """Microsoft neural TTS dan o'zbek MP3 oladi."""
+    import asyncio
+    return asyncio.run(_fetch_uzbek_mp3(text, voice))
+
+
+async def _fetch_uzbek_mp3(text: str, voice: str) -> bytes:
+    import edge_tts
+    audio = bytearray()
+    async for chunk in edge_tts.Communicate(text, voice, rate=SPEAK_RATE, pitch=SPEAK_PITCH).stream():
+        if chunk["type"] == "audio":
+            audio.extend(chunk["data"])
+    if not audio:
+        raise RuntimeError("O'zbek ovoz kelmadi.")
+    return bytes(audio)
+
+
+def mp3_to_pcm(mp3: bytes) -> bytes:
+    """MP3 ni 24 kHz mono PCM ga o'giradi."""
+    import miniaudio
+    decoded = miniaudio.decode(mp3, nchannels=1, sample_rate=24000,
+                               output_format=miniaudio.SampleFormat.SIGNED16)
+    return decoded.samples.tobytes()
+
+
+def synthesize_uzbek(text: str) -> bytes:
+    """O'zbek neural ovoz: 24 kHz, 16-bit, mono PCM."""
+    spoken = prepare_uzbek_speech(text)
+    if not spoken:
+        raise RuntimeError("O'zbek ovoz uchun matn yo'q.")
+    pcm = mp3_to_pcm(fetch_uzbek_mp3(spoken, UZBEK_VOICE))
+    pad = b"\0\0" * 1920          # 80 ms: so'z boshi va oxiri kesilmasin
+    return pad + pcm + pad
+
+
+def play_pcm(pcm: bytes) -> None:
+    """Mahalliy javobni karnaydan chiqaradi."""
+    if not pcm:
+        return
+    from .audio import OUT_RATE, _sounddevice
+    sd = _sounddevice()
+    sd.play(np_pcm(pcm), OUT_RATE)
+    sd.wait()
+
+
+def np_pcm(pcm: bytes):
+    import numpy as np
+    return np.frombuffer(pcm[:len(pcm) // 2 * 2], dtype=np.int16)
+
+
+def speak(text: str) -> None:
+    """Javobni o'zbek neural ovoz bilan aytadi. Internet bo'lmasa Windows ovoziga tushadi."""
+    text = (text or "").strip()
+    if not text:
+        return
+    threading.Thread(target=_speak_now, args=(text[:500],), daemon=True, name="gapir").start()
+
+
+def _speak_now(text: str) -> None:
+    try:
+        play_pcm(synthesize_uzbek(text))
+        return
+    except Exception:
+        pass
+    if sys.platform != "win32":
         return
     try:
         import comtypes.client
         voice = comtypes.client.CreateObject("SAPI.SpVoice")
-        voice.Speak(text[:500], 1)      # 1 = async
+        voice.Speak(text, 1)      # 1 = async
     except Exception:
         pass
 

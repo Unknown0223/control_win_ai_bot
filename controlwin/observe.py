@@ -34,6 +34,10 @@ def foreground_center() -> tuple[int, int] | None:
             hwnd = user32.GetForegroundWindow()
             if not hwnd:
                 return None
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value == os.getpid():
+                return None
             rect = wintypes.RECT()
             if not user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(rect)):
                 return None

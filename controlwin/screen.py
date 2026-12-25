@@ -73,7 +73,9 @@ class Screen:
         return self._local.sct
 
     def all_monitors(self) -> list[dict]:
-        return list(self._sct().monitors[1:])
+        monitors = list(self._sct().monitors[1:])
+        monitors.sort(key=lambda m: (not bool(m.get("is_primary")), m.get("left", 0), m.get("top", 0)))
+        return monitors
 
     def _primary(self, monitors: list[dict]) -> dict:
         primary = next((m for m in monitors if m.get("is_primary")), None)
@@ -86,7 +88,12 @@ class Screen:
         from .observe import pick_monitor
         monitors = self.all_monitors()
         point = foreground_center()
-        chosen = pick_monitor(monitors, *point) if point else self._primary(monitors)
+        with self._lock:
+            previous = self._chosen
+        if point:
+            chosen = pick_monitor(monitors, *point)
+        else:
+            chosen = previous or self._primary(monitors)
         with self._lock:
             self._chosen = chosen
         return chosen

@@ -84,6 +84,15 @@ def test_action_request_without_tools_needs_continue():
     assert needs_continue("salom", acted=False) is False
 
 
+def test_unfinished_action_is_retried_until_the_screen_matches():
+    from controlwin.engine_live import needs_retry
+    assert needs_retry("YouTube asosiy sahifasiga kir", acted=True, failed=True, verified=False, retries=0) is True
+    assert needs_retry("YouTube asosiy sahifasiga kir", acted=True, failed=False, verified=False, retries=0) is True
+    assert needs_retry("YouTube asosiy sahifasiga kir", acted=True, failed=False, verified=True, retries=1) is False
+    assert needs_retry("salom", acted=False, failed=False, verified=False, retries=0) is False
+    assert needs_retry("YouTube asosiy sahifasiga kir", acted=True, failed=True, verified=True, retries=4) is False
+
+
 def test_youtube_player_volume_named_громкость_is_allowed():
     verdict = guard.check(
         "click",
@@ -145,3 +154,87 @@ def test_wake_pauses_while_the_assistant_is_speaking():
         wake_listen=True, asleep=False, hidden=False,
         session_alive=True, mic_on=False, working=False, speaking=True,
     ) is False
+
+
+def test_youtube_home_is_blocked_when_a_video_is_already_open():
+    blocked = guard.check(
+        "open_url",
+        {"url": "https://www.youtube.com", "intent": "YouTube'ni ochish"},
+        "(811) Hamdam Sobirov - YouTube – Yandex Brauzer [browser.exe]",
+        request="hamdam sobirov qoshiqlarini qoy",
+    )
+    assert blocked.level == guard.BLOCK
+    allowed = guard.check(
+        "open_url",
+        {"url": "https://www.youtube.com", "intent": "YouTube'ni ochish"},
+        "Bloknot [notepad.exe]",
+        request="youtube och",
+    )
+    assert allowed.level == guard.ALLOW
+
+
+def test_youtube_home_is_allowed_when_user_asks_for_asosiy_sahifa():
+    verdict = guard.check(
+        "open_url",
+        {"url": "https://www.youtube.com", "intent": "YouTube asosiy sahifasini ochish"},
+        "(812) Hamdam Sobirov Chupa Chups - YouTube – Yandex Brauzer [browser.exe]",
+        request="YouTube asosiy sahifasiga kir",
+    )
+    assert verdict.level == guard.ALLOW
+
+
+def test_memory_does_not_repeat_the_same_line(tmp_path, monkeypatch):
+    from controlwin.memory import remember
+    monkeypatch.setenv("CONTROLWIN_HOME", str(tmp_path))
+    remember("user", "youtube och")
+    remember("user", "youtube och")
+    remember("assistant", "Ochaman.")
+    remember("assistant", "Ochaman.")
+    lines = Path(tmp_path, "suhbat.jsonl").read_text(encoding="utf-8").strip().splitlines()
+    assert len(lines) == 2
+
+
+def test_open_url_reuses_the_current_browser_tab(monkeypatch):
+    from controlwin import desktop
+
+    typed, opened = [], []
+
+    class FakeController:
+        def sleep(self, _seconds): pass
+        def hotkey(self, keys): typed.append(("hotkey", keys))
+        def type_text(self, text): typed.append(("type", text))
+
+    monkeypatch.setattr(desktop, "browser_hwnd", lambda: 42)
+    monkeypatch.setattr(desktop, "force_foreground", lambda hwnd: None)
+    monkeypatch.setattr(desktop, "foreground_handle", lambda: 42)
+    monkeypatch.setattr(desktop.webbrowser, "open", lambda url: opened.append(url))
+    desktop.open_url("https://www.youtube.com/results?search_query=test", FakeController())
+    assert opened == []
+    assert ("hotkey", "ctrl+l") in typed
+    assert ("type", "https://www.youtube.com/results?search_query=test") in typed
+    assert ("hotkey", "enter") in typed
+
+
+def test_open_url_falls_back_when_no_browser(monkeypatch):
+    from controlwin import desktop
+    started = []
+    monkeypatch.setattr(desktop, "browser_hwnd", lambda: 0)
+    monkeypatch.setattr(desktop, "default_browser_exe", lambda: r"C:\Default\browser.exe")
+    monkeypatch.setattr(desktop.subprocess, "Popen", lambda args, **kwargs: started.append(args))
+    desktop.open_url("youtube.com", controller=object())
+    assert started and started[0][0] == r"C:\Default\browser.exe"
+    assert started[0][-1] == "https://youtube.com"
+
+
+def test_monitors_put_primary_first(monkeypatch):
+    from controlwin.screen import Screen
+    screen = Screen()
+    monkeypatch.setattr(screen, "_sct", lambda: type("Sct", (), {"monitors": [
+        {"left": 0, "top": 0, "width": 3840, "height": 1080},
+        {"left": 1920, "top": 0, "width": 1920, "height": 1080, "is_primary": False},
+        {"left": 0, "top": 0, "width": 1920, "height": 1080, "is_primary": True},
+    ]}))
+    monitors = screen.all_monitors()
+    assert monitors[0]["is_primary"] is True
+    assert monitors[0]["left"] == 0
+    assert monitors[1]["left"] == 1920

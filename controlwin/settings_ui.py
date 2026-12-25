@@ -303,6 +303,25 @@ class SettingsDialog(QDialog):
         self.fullscreen.setVisible(desktop.IS_WIN)
         body.addSpacing(6)
         body.addWidget(self.fullscreen)
+        skins = QHBoxLayout()
+        skins.setSpacing(8)
+        self.skins = QButtonGroup(self)
+        self._skin = self.settings.island_skin
+        for name in ("qora", "oq", "shisha", "tun"):
+            button = QPushButton(tr("skin_" + name, self.lang))
+            button.setCheckable(True)
+            button.setChecked(name == self._skin)
+            button.setProperty("name", name)
+            self.skins.addButton(button)
+            skins.addWidget(button)
+        self.skins.buttonClicked.connect(lambda b: setattr(self, "_skin", b.property("name")))
+        body.addLayout(skins)
+        self.clock = QCheckBox(tr("show_clock", self.lang))
+        self.clock.setChecked(self.settings.show_clock)
+        self.equalizer = QCheckBox(tr("show_equalizer", self.lang))
+        self.equalizer.setChecked(self.settings.show_equalizer)
+        body.addWidget(self.clock)
+        body.addWidget(self.equalizer)
         self.drag_note = _note(tr("drag_note", self.lang))
         body.addWidget(self.drag_note)
         body.addStretch(1)
@@ -677,6 +696,8 @@ class SettingsDialog(QDialog):
                       confirm_risky=self.confirm.isChecked(), fallback=self.fallback.isChecked(),
                       save_log=self.log.isChecked(), custom_instructions=self.custom.toPlainText().strip(),
                       avatar_shape=self._shape, avatar_color=self._color, hide_fullscreen=self.fullscreen.isChecked(),
+                      island_skin=self._skin, show_clock=self.clock.isChecked(),
+                      show_equalizer=self.equalizer.isChecked(),
                       wake_listen=self.wake.isChecked(),
                       wake_name=(self.wake_name.text().strip() or "Yordamchi")[:40],
                       ui_lang=self.ui_lang.currentData() or "auto",

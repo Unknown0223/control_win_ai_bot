@@ -8,7 +8,7 @@ from __future__ import annotations
 import math
 import time
 
-from PySide6.QtCore import QElapsedTimer, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QElapsedTimer, QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QConicalGradient, QCursor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton,
                                QVBoxLayout, QWidget)
@@ -18,7 +18,7 @@ from .avatar import Avatar, Spring
 from .config import THINKING, Settings
 from .camera_gaze import current_look
 from .i18n import settings_lang, tr
-from .style import BLACK, MUTED, RED, TEXT, icon, on_accent
+from .style import BLACK, MUTED, RED, TEXT, icon, on_accent, shell_fill, shell_text
 
 CARD, WINDOW = 470, 560         # kartaning va oynaning kengligi (ikki yonda yog'du uchun joy)
 GLOW = 18                       # pastdagi yog'du uchun joy
@@ -55,22 +55,27 @@ class Waves(QWidget):
         self.setFixedSize(30, 20)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.level, self.phase, self.color = 0.0, 0.0, QColor("#ffffff")
+        self.bars = 5
 
-    def advance(self, dt: float, level: float, color: QColor) -> None:
+    def advance(self, dt: float, level: float, color: QColor, bars: int = 5) -> None:
         self.level += (level - self.level) * min(1.0, dt * 14)
         self.phase += dt * (5 + self.level * 7)
         self.color = color
+        self.bars = 9 if bars > 5 else 5
+        self.setFixedSize(18 + self.bars * 5, 20)
         self.update()
 
     def paintEvent(self, event) -> None:
+        from .music import equalizer_bars
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(self.color)
-        for i, share in enumerate((0.55, 0.85, 1.0, 0.8, 0.5)):
-            wave = 0.5 + 0.5 * math.sin(self.phase * (1 + i * 0.13) + i * 1.4)
-            tall = 4 + (2 + 14 * self.level) * share * wave
-            p.drawRoundedRect(QRectF(2 + i * 5.6, 10 - tall / 2, 3, tall), 1.5, 1.5)
+        heights = equalizer_bars(self.bars > 5, self.level, self.phase)
+        width = max(self.width() - 4, 8) / max(len(heights), 1)
+        for i, share in enumerate(heights):
+            tall = 4 + 16 * share
+            p.drawRoundedRect(QRectF(2 + i * width, 10 - tall / 2, max(width - 2.2, 2), tall), 1.5, 1.5)
 
 
 class _Veil(QWidget):
@@ -89,6 +94,9 @@ class _Veil(QWidget):
 
 class Island(QWidget):
     submitted = Signal(str)
+    files_dropped = Signal(list)
+    attach_clicked = Signal()
+    mark_clicked = Signal()
     mic_toggled = Signal(bool)
     stop_clicked = Signal()
     pause_clicked = Signal()
@@ -104,11 +112,13 @@ class Island(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setWindowTitle("Control Win")
+        self.setAcceptDrops(True)
         self.avatar = Avatar(settings.avatar_shape, settings.avatar_color)
         self.voice = lambda: (0.0, 0.0)         # (mikrofon, AI ovozi) balandligi: App ulaydi
 
         self.view, self.state, self.status_text = "mini", "off", ""
         self.mic_on = False
+        self.mark_ready = False
         self.asleep = False
         self._answer = None
         self._flash, self._flash_until = "", 0.0
@@ -122,6 +132,7 @@ class Island(QWidget):
         self._slide: tuple[float, float, float, float, float] | None = None  # (x0, y0, x1, y1, vaqt)
         self._cursor, self._cursor_time = QPoint(), time.monotonic()
         self._forced_screen = None
+        self._last_message, self._last_message_at = "", 0.0
 
         self.w, self.h = Spring(IDLE[0], 230, 23), Spring(IDLE[1], 230, 23)
         self.ax, self.ay, self.asize = Spring(0, 230, 23), Spring(IDLE[1] / 2 - 1, 230, 23), Spring(23, 230, 23)
@@ -152,7 +163,11 @@ class Island(QWidget):
 
     def _build(self) -> None:
         self.clip = QWidget(self)
+        self.clip.setAcceptDrops(True)
+        self.clip.installEventFilter(self)
         self.content = QWidget(self.clip)
+        self.content.setAcceptDrops(True)
+        self.content.installEventFilter(self)
         self.content.setFixedWidth(CARD)
         body = QVBoxLayout(self.content)
         body.setContentsMargins(16, 10, 12, 14)
@@ -177,8 +192,11 @@ class Island(QWidget):
         self.card_waves = Waves()
         self.stop_button = self._button("stop", "To'xtatish (Esc ikki marta)", self.stop_clicked.emit, color=RED)
         self.settings_button = self._button("settings", "Sozlamalar", self.settings_clicked.emit)
+        self.mark_button = self._button("mark", "Belgilash", self.mark_clicked.emit)
         self.close_button = self._button("up", "Yig'ish (Esc)", self.collapse)
-        for widget in (self.card_waves, self.stop_button, self.settings_button, self.close_button):
+        self.clock = QLabel()
+        self.clock.setObjectName("status")
+        for widget in (self.clock, self.card_waves, self.mark_button, self.stop_button, self.settings_button, self.close_button):
             head.addWidget(widget)
         body.addLayout(head)
 
@@ -222,7 +240,10 @@ class Island(QWidget):
         line.setSpacing(6)
         self.input = QLineEdit()
         self.input.setPlaceholderText("Nima qilay?")
+        self.input.setAcceptDrops(False)
+        self.input.installEventFilter(self)
         self.input.returnPressed.connect(self._submit)
+        self.attach_button = self._button("attach", "Fayl yuborish", self.attach_clicked.emit, 36)
         self.mic = self._button("mic", "Ovoz bilan boshqarish", None, 36)
         self.mic.setCheckable(True)
         self.mic.clicked.connect(lambda _checked=False: self.mic_toggled.emit(self.mic.isChecked()))
@@ -230,6 +251,7 @@ class Island(QWidget):
         self.send = self._button("send", "Yuborish (Enter)", self._submit, 36)
         self.send.setObjectName("send")
         line.addWidget(self.input, 1)
+        line.addWidget(self.attach_button)
         line.addWidget(self.mic)
         line.addWidget(self.pause)
         line.addWidget(self.send)
@@ -245,16 +267,21 @@ class Island(QWidget):
     def apply_style(self) -> None:
         s = self.settings
         accent = s.avatar_color
+        ink = shell_text(s.island_skin)
         self.avatar.set_look(s.avatar_shape, accent)
         size = min(max(int(s.font_size), 11), 28)
         soft, softer = "rgba(255,255,255,26)", "rgba(255,255,255,16)"
+        if s.island_skin == "oq":
+            soft, softer = "rgba(20,22,28,22)", "rgba(20,22,28,14)"
         self.send.setIcon(icon("send", on_accent(accent)))
+        self.mark_button.setVisible(True)
+        self.clock.setVisible(bool(s.show_clock))
         self.setStyleSheet(f"""
-            QLabel {{ color: {TEXT}; font-size: {size}px; background: transparent; }}
+            QLabel {{ color: {ink}; font-size: {size}px; background: transparent; }}
             #title {{ font-size: 14px; font-weight: 600; }}
             #status {{ font-size: 12px; color: {MUTED}; }}
             #confirm {{ background: {softer}; border: 1px solid rgba(255,176,32,120); border-radius: 14px; }}
-            QLineEdit {{ background: {softer}; color: {TEXT}; border: 1px solid transparent; border-radius: 18px;
+            QLineEdit {{ background: {softer}; color: {ink}; border: 1px solid transparent; border-radius: 18px;
                          padding: 0 14px; min-height: 34px; font-size: 14px;
                          selection-background-color: {accent}; selection-color: {on_accent(accent)}; }}
             QLineEdit:focus {{ border-color: {accent}; }}
@@ -263,10 +290,10 @@ class Island(QWidget):
             QToolButton:focus {{ border-color: {accent}; }}
             QToolButton:checked {{ background: #d63a3a; }}
             #send {{ background: {accent}; border-radius: 18px; }}
-            #send:hover {{ border-color: {TEXT}; }}
-            QPushButton {{ background: {soft}; color: {TEXT}; border: 1px solid transparent; border-radius: 16px;
+            #send:hover {{ border-color: {ink}; }}
+            QPushButton {{ background: {soft}; color: {ink}; border: 1px solid transparent; border-radius: 16px;
                            padding: 7px 18px; font-size: 13px; }}
-            QPushButton:hover, QPushButton:focus {{ border-color: {TEXT}; }}
+            QPushButton:hover, QPushButton:focus {{ border-color: {ink}; }}
             QPushButton:disabled {{ color: {MUTED}; }}
             #primary {{ background: {accent}; color: {on_accent(accent)}; font-weight: 600; }}
             #primary:disabled {{ background: {soft}; color: {MUTED}; }}
@@ -287,6 +314,8 @@ class Island(QWidget):
         self.stop_button.setToolTip(tr("stop", lang))
         self.settings_button.setToolTip(tr("settings", lang))
         self.close_button.setToolTip(tr("collapse", lang))
+        self.mark_button.setToolTip(tr("mark", lang))
+        self.attach_button.setToolTip(tr("tray_file", lang))
         self.yes.setText(tr("yes", lang))
         self.no.setText(tr("no", lang))
         self.resume.setText(tr("resume", lang))
@@ -314,6 +343,11 @@ class Island(QWidget):
 
     def set_message(self, text: str, error: bool = False) -> None:
         text = text.strip()
+        now = time.monotonic()
+        if text and not error and text == self._last_message and now - self._last_message_at < 8:
+            return
+        if text:
+            self._last_message, self._last_message_at = text, now
         self.message.setText(text if len(text) <= 700 else text[:700] + "...")
         self.message.setStyleSheet(f"color: {RED};" if error else "")
         self.message.setVisible(bool(text))
@@ -431,13 +465,16 @@ class Island(QWidget):
             else sleep_title or line or tr("done_ready", settings_lang(self.settings.ui_lang)),
             Qt.TextElideMode.ElideRight, 230))
         self.stop_button.setVisible(self.active)
-        self.card_waves.setVisible(self.mic_on)
+        from .music import player
+        singing = bool(player.playing and self.settings.show_equalizer)
+        self.card_waves.setVisible(self.mic_on or singing)
         self.resume.setVisible(self.state == "paused" and not self._answer)
         lang = settings_lang(self.settings.ui_lang)
-        self.input.setPlaceholderText(tr("ask_more", lang) if self.state in ("working", "paused")
+        self.input.setPlaceholderText(tr("ask_mark", lang) if self.mark_ready
+                                      else tr("ask_more", lang) if self.state in ("working", "paused")
                                       else tr("ask", lang))
         mini = self.view == "mini"
-        text = line or (tr("ask", lang) if self._hover and mini else "")
+        text = line
         if text != self._line:
             self._line, self._line_alpha = text, 0.0
         paused = self.state == "paused"
@@ -447,7 +484,7 @@ class Island(QWidget):
         self.mini_main.setToolTip("Davom etish" if paused else "Ovoz bilan boshqarish")
         self.mini_main.setAccessibleName(self.mini_main.toolTip())
         self.mini_stop.setVisible(mini and self.active)
-        self.mini_waves.setVisible(mini and self.mic_on and not paused)
+        self.mini_waves.setVisible(mini and (self.mic_on or singing) and not paused)
         self.clip.setVisible(not mini)
         self._retarget()
 
@@ -587,8 +624,15 @@ class Island(QWidget):
         self.glow.step({"idle": 0.15 if self.avatar.asleep else 0.55, "paused": 0.45, "listening": 0.7 + level * 0.5,
                         "speaking": 0.7 + level * 0.5}.get(mood, 0.95), dt)
 
+        from .music import player
         waves = self.card_waves if opened else self.mini_waves
-        if self.mic_on:
+        if self.settings.show_clock:
+            from datetime import datetime
+            self.clock.setText(datetime.now().strftime("%H:%M"))
+        if player.playing and self.settings.show_equalizer:
+            waves.advance(dt, player.level, self.avatar.color, bars=9)
+            self.card_waves.advance(dt, player.level, self.avatar.color, bars=9)
+        elif self.mic_on:
             waves.advance(dt, level, self.avatar.color)
         if changed or not self._still:
             self._layout()
@@ -702,7 +746,7 @@ class Island(QWidget):
         closed = QPainterPath(path)
         closed.closeSubpath()
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(BLACK))
+        p.setBrush(QColor(shell_fill(self.settings.island_skin)))
         p.drawPath(closed)
         p.setBrush(Qt.BrushStyle.NoBrush)
         if self.mood() in ("working", "thinking", "connecting"):    # chegara bo'ylab yuguradigan nur
@@ -807,6 +851,30 @@ class Island(QWidget):
         return True
 
     # --- sichqoncha va klaviatura -------------------------------------------------------------------
+    def eventFilter(self, watched, event) -> bool:
+        kind = event.type()
+        if kind in (QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop) and event.mimeData().hasUrls():
+            if kind == QEvent.Type.Drop:
+                self.dropEvent(event)
+            else:
+                event.acceptProposedAction()
+            return True
+        return super().eventFilter(watched, event)
+
+    def dragEnterEvent(self, event) -> None:
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dragMoveEvent(self, event) -> None:
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:
+        paths = [url.toLocalFile() for url in event.mimeData().urls() if url.toLocalFile()]
+        if paths:
+            self.files_dropped.emit(paths)
+            event.acceptProposedAction()
+
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton and not self._slide:
             point = event.globalPosition().toPoint()

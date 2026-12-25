@@ -3,7 +3,9 @@ chcp 65001 >nul
 title Control Win
 cd /d "%~dp0"
 
-if exist ".venv\Scripts\pythonw.exe" if exist ".venv\tayyor.txt" goto run
+if exist ".venv\Scripts\pythonw.exe" if exist ".venv\tayyor.txt" (
+  ".venv\Scripts\python.exe" -c "import edge_tts, miniaudio" >nul 2>&1 && goto run
+)
 
 set "PY="
 for %%V in (3.13 3.14 3.12 3.15) do (

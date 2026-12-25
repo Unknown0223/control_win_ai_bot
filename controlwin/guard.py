@@ -43,7 +43,8 @@ _TERMINALS = re.compile(
 
 _FILES = re.compile(r"explorer\.exe|finder|nautilus|thunar|dolphin|проводник", re.I)
 
-SAFE_TOOLS = {"say", "done", "annotate", "clear_annotations", "zoom", "wait", "scroll", "set_style", "move_mouse"}
+SAFE_TOOLS = {"say", "done", "annotate", "clear_annotations", "zoom", "wait", "scroll", "page_scroll",
+              "set_style", "move_mouse", "read_file", "play_music"}
 
 _WINDOWS_SPEAKER = re.compile(
     r"dinamik|динамик|speaker|speakers|наушник|headphones|volume mixer|"
@@ -55,6 +56,11 @@ _WINDOWS_VOLUME_ASK = re.compile(
 _VOLUME_KEYS = {"volume_up", "volume_down", "volume_mute", "vol_up", "vol_down"}
 _TAB_WORK = re.compile(r"\btab|sahifa|youtube|вкладк|oyna", re.I)
 _OWN_WINDOW = re.compile(r"control win", re.I)
+_YT_HOME = re.compile(r"^https?://((www|m)\.)?youtube\.com/?([?#].*)?$", re.I)
+_YT_OPEN_ASK = re.compile(
+    r"youtube.{0,16}och|och.{0,16}youtube|open youtube|youtube home|bosh sahifa|asosiy\s*sahifa"
+    r"|youtube.{0,24}(kir|qayt)|главн\w* страниц",
+    re.I)
 
 
 def check(name: str, args: dict, window: str = "", request: str = "") -> Verdict:
@@ -66,7 +72,7 @@ def check(name: str, args: dict, window: str = "", request: str = "") -> Verdict
     if blocked:
         return blocked
 
-    if name == "type_text":
+    if name in ("type_text", "page_type"):
         text = str(args.get("text", ""))
         if _DESTRUCTIVE.search(text):
             return Verdict(BLOCK, "tizimni buzishi mumkin bo'lgan buyruq")
@@ -97,6 +103,9 @@ def check(name: str, args: dict, window: str = "", request: str = "") -> Verdict
 
     if name == "open_url" and len(str(args.get("url", ""))) > 200:
         return Verdict(CONFIRM, f"juda uzun manzil ochiladi: {str(args['url'])[:120]}...")
+    if name == "open_url" and _YT_HOME.match(str(args.get("url") or "").strip()) \
+            and re.search(r"youtube", window, re.I) and not _YT_OPEN_ASK.search(request or ""):
+        return Verdict(BLOCK, "YouTube sahifasi allaqachon ochiq. Bosh sahifaga qaytmang, joriy vazifani davom ettiring.")
 
     if _RISKY.search(intent):
         target = f" (tugma: {args['target']})" if args.get("target") else ""

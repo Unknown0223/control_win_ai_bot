@@ -1,6 +1,6 @@
 # Control Win
 
-Kompyuterni siz uchun boshqaradigan shaxsiy yordamchi: ekranni ko'radi, yozma yoki ovozli buyruqni bajaradi, sichqoncha va klaviaturani o'zi ishlatadi. Kichik avatar orolda turadi; orolni istalgan joyga surish mumkin. Bir nechta monitor bo'lsa, faol oyna qaysi ekranda bo'lsa, o'sha ekranni ko'radi.
+Kompyuterni siz uchun boshqaradigan shaxsiy yordamchi: ekranni ko'radi, yozma yoki ovozli buyruqni bajaradi, sichqoncha va klaviaturani o'zi ishlatadi. Kichik avatar orolda turadi; orolni istalgan joyga surish mumkin. Bir nechta monitor bo'lsa, faol oyna qaysi ekranda bo'lsa, orol ham, surat ham o'sha ekranga o'tadi.
 
 ## O'rnatish (Windows 10/11, 64-bit)
 
@@ -25,6 +25,9 @@ O'chirish: Windows sozlamalari, "Ilovalar" ro'yxatida **Control Win**.
 |---|---|
 | Orolni ochish yoki yig'ish | Ustiga bosing yoki `Ctrl+Shift+Space` (sozlamada o'zgaradi) |
 | Buyruq berish | Yozib `Enter`, gapirish, yoki ism (standart: Yordamchi). Mikrofon tugmasi shart emas. Uxlaganda faqat ism ochadi |
+| Fayl o'qish | Kartadagi fayl tugmasi, soat yonidagi belgidan «Fayl yuborish», yoki faylni orol ustiga tashlang |
+| Belgilash | Kartadagi belgilash tugmasi. Sudrab to'rtburchak, o'ng tugma doira. Keyin shu joy bo'yicha buyruq bering |
+| Qo'shiq | «Hamdam Sobirov qo'y» deng. Musiqa papkasidagi fayl o'zi ijro etiladi |
 | Pauza / uxlash | Pauza tugmasi yoki «uxla», «pauza». Ikonka uxlaydi. Keyin faqat chaqirish ismi ishni ochadi |
 | **Darhol to'xtatish** | `Esc` ikki marta yoki qizil tugma |
 | Boshqaruvni olish | Sichqonchani qimirlating yoki yozishni boshlang; davom ettirish uchun ▶ |
@@ -68,6 +71,8 @@ Kuchliroq kalitga o'tish uchun sozlamalarda modelni tanlab, yangi kalitni qo'yas
 - **Ovoz egasi**: sozlamalar, Ovoz, «Ovozimni yozib olish». Ilova uchta gap chiqaradi. Har birini ovoz chiqarib o'qing. Gap tugaguncha kutadi, progress ko'rinadi. Keyin faqat shu ovoz buyruq beradi. Bu kompyuterda, AI tokensiz.
 - **Kamera**: avatar kameradagi yuzga qaraydi. Bu ham mahalliy, AI ga ketmaydi.
 - **Suhbat xotirasi**: oxirgi gaplar `.control-win/suhbat.jsonl` da saqlanadi va keyingi buyruqqa qo'shiladi. YouTube yoki brauzer ovozi brauzerning o'zidan sozlanadi; Windows karnayi faqat Windows ovozi so'ralganda o'zgaradi.
+- **Ovoz**: javoblar o'zbek neural ovoz (Madina) bilan aytiladi. Buning uchun internet kerak. Internet bo'lmasa Windows o'zidagi ovoz ishlatiladi.
+- **Brauzer kengaytmasi**: soat yonidagi belgi, «Brauzer kengaytmasi». Chrome yoki Yandex kengaytmalar sahifasida dasturchi rejimini yoqing, «Yuklanmagan» ni bosing va ochilgan papkani tanlang. Shundan keyin sahifa tugmalari aniqroq bosiladi.
 
 ## Manba kodi
 

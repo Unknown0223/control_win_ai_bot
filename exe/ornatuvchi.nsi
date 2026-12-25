@@ -7,7 +7,7 @@ SetCompressor /SOLID lzma
 !include "MUI2.nsh"
 
 !define NOM "Control Win"
-!define VERSIYA "2.1.9"
+!define VERSIYA "2.1.18"
 !define KALIT "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NOM}"
 
 Name "${NOM}"
@@ -21,7 +21,7 @@ ShowInstDetails nevershow
 ShowUninstDetails nevershow
 ManifestDPIAware true
 
-VIProductVersion "2.1.9.0"
+VIProductVersion "2.1.18.0"
 VIAddVersionKey "ProductName" "${NOM}"
 VIAddVersionKey "FileDescription" "${NOM} o'rnatuvchisi"
 VIAddVersionKey "FileVersion" "${VERSIYA}"
@@ -36,7 +36,8 @@ VIAddVersionKey "LegalCopyright" "Shaxsiy foydalanish uchun"
 !define MUI_FINISHPAGE_TITLE "Tayyor"
 !define MUI_FINISHPAGE_TEXT "Avatar orolda turadi. Uni istalgan joyga surish mumkin. Ism: Yordamchi. Yoki Ctrl+Shift+Space bilan chaqiring."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${NOM}.exe"
-!define MUI_FINISHPAGE_RUN_TEXT "${NOM}ni hozir ochish"
+!define MUI_FINISHPAGE_RUN_PARAMETERS "--fon"
+!define MUI_FINISHPAGE_RUN_TEXT "${NOM}ni fonda ochish"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
@@ -68,7 +69,6 @@ Section
   WriteRegDWORD HKCU "${KALIT}" "NoModify" 1
   WriteRegDWORD HKCU "${KALIT}" "NoRepair" 1
   ExecWait '"$INSTDIR\${NOM}.exe" --mikrofon'
-  ExecShell "open" "ms-settings:privacy-microphone"
 SectionEnd
 
 Section "Uninstall"

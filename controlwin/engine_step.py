@@ -7,7 +7,7 @@ import httpx
 
 from .audio import to_wav
 from .config import THINKING
-from .engine_live import needs_continue
+from .engine_live import needs_continue, needs_retry
 from .memory import recent_text, remember
 from .prompt import system_prompt
 from .providers import ProviderError, make_provider, transcribe
@@ -81,6 +81,8 @@ class StepEngine:
 
     async def _task(self, text: str) -> None:
         self.s.state("working")
+        from .select import take_task
+        text = take_task(text)
         self.executor.request = text
         memory = recent_text()
         remember("user", text)
@@ -88,17 +90,30 @@ class StepEngine:
         hint = await asyncio.to_thread(self.executor.elements_text)
         self.provider.add_user("\n\n".join(part for part in (memory, text, hint) if part), frame)
         nudged = False
+        verified = False
+        retries = 0
+        failed = False
+        acted = False
         for _ in range(self.s.settings.max_steps):
             reply = await self._ask()
             if reply.text:
                 remember("assistant", reply.text)
                 self.s.message(reply.text)
             if not reply.calls:
-                if needs_continue(text, acted=False) and not nudged:
+                if needs_continue(text, acted=acted) and not nudged:
                     nudged = True
                     self.provider.add_user(
                         "The task is not finished. Look at the screen and continue the same request. "
                         f"Request: {text[:600]}",
+                        await asyncio.to_thread(self.executor.look))
+                    continue
+                if needs_retry(text, acted, failed, verified, retries):
+                    retries += 1
+                    verified = True
+                    failed = False
+                    self.provider.add_user(
+                        "Look at the current screen and window title. If the request is not finished, "
+                        f"continue it now. Request: {text[:600]}",
                         await asyncio.to_thread(self.executor.look))
                     continue
                 return
@@ -110,10 +125,14 @@ class StepEngine:
                 self.executor.zoom_image = None
                 result = await asyncio.to_thread(self.executor.run, call.name, call.args)
                 results.append((call, result))
+                acted = True
+                verified = False
                 if self.executor.zoom_image is not None:
                     frames.append(self.executor.zoom_image)
                 if result["status"] != "ok":
                     broken = result["status"]
+                    if broken in ("error", "blocked"):
+                        failed = True
                 elif call.name == "done":
                     finished = True
                 elif call.name in SCREEN_ACTIONS and call is not reply.calls[-1]:
@@ -121,10 +140,22 @@ class StepEngine:
             if broken == "interrupted":
                 await self.s.wait_for_user()
             note = "The user returned control; the screen may have changed." if broken == "interrupted" else ""
-            if finished or broken == "denied":
+            if broken == "denied":
                 self.provider.add_results(results, "Task closed.", [])
-                if broken == "denied":
-                    self.s.message("Bekor qilindi.")
+                self.s.message("Bekor qilindi.")
+                return
+            if finished and needs_retry(text, acted, failed, verified, retries):
+                retries += 1
+                verified = True
+                failed = False
+                self.provider.add_results(
+                    results,
+                    "Look at the current screen and window title. If the request is not finished, continue it. "
+                    f"Request: {text[:600]}",
+                    [await asyncio.to_thread(self.executor.look_stable)])
+                continue
+            if finished:
+                self.provider.add_results(results, "Task closed.", [])
                 return
             frame = await asyncio.to_thread(self.executor.look_stable)
             hint = await asyncio.to_thread(self.executor.elements_text)

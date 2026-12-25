@@ -206,8 +206,9 @@ def test_asleep_ignores_work_until_wake_name(monkeypatch):
 def test_installer_asks_for_microphone():
     from pathlib import Path
     text = Path(__file__).resolve().parents[1].joinpath("exe/ornatuvchi.nsi").read_text(encoding="utf-8")
-    assert "ms-settings:privacy-microphone" in text
     assert "--mikrofon" in text
+    assert "--fon" in text
+    assert "ms-settings:privacy-microphone" not in text
 
 
 def test_settings_window_has_minimize_and_language():

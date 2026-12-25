@@ -139,6 +139,9 @@ class Settings:
     island_x: float = 0.5          # orolning ekran kengligidagi joyi: 0.5 = o'rtada
     island_y: float = 0.0          # orolning ekran balandligidagi joyi: 0 = tepa
     hide_fullscreen: bool = False  # to'liq ekranli video va o'yinda orol yashirinadi
+    follow_monitor: bool = True    # orol faol oyna turgan monitorga o'tadi
+    follow_rev: int = 2            # 2: eski o'chiq kuzatuv yana yoqiladi
+    start_hidden: bool = True      # chaqirilmaguncha orol yashirin, uyqu kabi
     wake_listen: bool = True       # ism aytilganda AI ga ulanmasdan tinglash
     wake_name: str = "Yordamchi"   # shu ism aytilsa buyruq qabul qilinadi
     ui_lang: str = "auto"          # sozlamalar tili: auto, uz, ru, en
@@ -146,6 +149,9 @@ class Settings:
     voice_prints: list = field(default_factory=list)
     camera_follow: bool = True     # avatar kameradagi yuzga qaraydi
     camera_index: int = 0
+    island_skin: str = "qora"      # orol qobig'i: qora, oq, shisha, tun
+    show_clock: bool = True        # orolda soat vidjeti
+    show_equalizer: bool = True    # qo'shiq paytida ekvalayzer
 
     # --- provayder ma'lumotlari -------------------------------------------------
     @staticmethod
@@ -195,6 +201,11 @@ class Settings:
             settings.speed = "ortacha"
         if settings.ui_lang not in ("auto", "uz", "ru", "en"):
             settings.ui_lang = "auto"
+        if int(raw.get("follow_rev") or 0) < 2:
+            settings.follow_monitor = True
+            settings.follow_rev = 2
+        if settings.island_skin not in ("qora", "oq", "shisha", "tun"):
+            settings.island_skin = "qora"
         return settings
 
     def save(self) -> None:

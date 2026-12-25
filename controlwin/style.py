@@ -11,6 +11,21 @@ from .config import data_dir
 
 BLACK, TEXT, MUTED = "#07080b", "#f4f5f7", "#9aa1ae"
 GREEN, RED = "#4cd787", "#ff8080"
+SKINS = {
+    "qora": ("#07080b", "#f4f5f7"),
+    "oq": ("#f4f5f7", "#14161c"),
+    "shisha": ("#1a2230", "#f4f5f7"),
+    "tun": ("#101828", "#e8eefc"),
+}
+
+
+def shell_fill(skin: str) -> str:
+    """Orol qobig'ining fon rangi."""
+    return SKINS.get(skin, SKINS["qora"])[0]
+
+
+def shell_text(skin: str) -> str:
+    return SKINS.get(skin, SKINS["qora"])[1]
 
 
 def safe_color(value, default: str) -> str:
@@ -66,6 +81,14 @@ def paint_icon(p: QPainter, kind: str, color: str) -> None:
         p.drawRoundedRect(QRectF(10.1, 6.2, 1.9, 4.4), 0.9, 0.9)
     elif kind == "control":
         p.drawPolygon(QPolygonF([QPointF(4.4, 3.2), QPointF(14.2, 9), QPointF(9.4, 10.2), QPointF(7.0, 14.8)]))
+    elif kind == "attach":
+        p.drawRoundedRect(QRectF(5.2, 2.4, 7.6, 13.0), 1.6, 1.6)
+        line((7.2, 6.2), (10.8, 6.2))
+        line((7.2, 9.0), (10.8, 9.0))
+        line((7.2, 11.8), (9.6, 11.8))
+    elif kind == "mark":
+        p.drawRoundedRect(QRectF(3.4, 4.2, 11.2, 9.4), 2.0, 2.0)
+        p.drawEllipse(QRectF(6.2, 6.0, 5.6, 5.6))
     elif kind == "person":
         p.drawEllipse(QRectF(6, 2.6, 6, 6))
         p.drawArc(QRectF(3, 10.6, 12, 10), 0, 180 * 16)

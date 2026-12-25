@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Control Win",
+  "version": "1.0.0",
+  "description": "Control Win sahifani aniq boshqaradi",
+  "permissions": ["tabs", "scripting", "alarms", "windows"],
+  "host_permissions": ["<all_urls>", "http://127.0.0.1:17865/*"],
+  "background": {"service_worker": "background.js"},
+  "content_scripts": [{
+    "matches": ["http://*/*", "https://*/*"],
+    "js": ["page.js"],
+    "run_at": "document_idle"
+  }]
+}

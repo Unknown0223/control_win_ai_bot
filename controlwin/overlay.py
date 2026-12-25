@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 import time
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QFont, QPainter, QPen, QPolygonF, QRadialGradient
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -188,3 +188,68 @@ class Halo(_Layer):
             age = (time.monotonic() - born) / 0.42
             p.setPen(QPen(shade(230 * (1 - age)), 3 * (1 - age) + 0.6))
             p.drawEllipse(center, 19 + 40 * age, 19 + 40 * age)
+
+
+class SelectLayer(QWidget):
+    """Foydalanuvchi kursor bilan doira yoki to'rtburchak belgilaydi. Chegara sudralganda kengayadi."""
+
+    marked = Signal(str, int, int, int, int)
+
+    def __init__(self, settings: Settings):
+        flags = Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
+        super().__init__(None, flags)
+        self.settings = settings
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setCursor(Qt.CursorShape.CrossCursor)
+        self.shape = "box"
+        self._start = self._now = None
+
+    def begin(self, shape: str = "box") -> None:
+        self.shape = "circle" if shape == "circle" else "box"
+        self._start = self._now = None
+        self.setGeometry(QApplication.primaryScreen().virtualGeometry())
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.RightButton:
+            self.shape = "circle" if self.shape == "box" else "box"
+            self.update()
+            return
+        self._start = event.globalPosition().toPoint()
+        self._now = self._start
+        self.update()
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._start is not None:
+            self._now = event.globalPosition().toPoint()
+            self.update()
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._start is None or self._now is None:
+            return
+        start, now = self._start, event.globalPosition().toPoint()
+        self.hide()
+        self.marked.emit(self.shape, start.x(), start.y(), now.x(), now.y())
+        self._start = self._now = None
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key.Key_Escape:
+            self.hide()
+            self._start = self._now = None
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(0, 0, 0, 40))
+        if self._start is None or self._now is None:
+            return
+        origin = self.geometry().topLeft()
+        a = QPointF(self._start.x() - origin.x(), self._start.y() - origin.y())
+        b = QPointF(self._now.x() - origin.x(), self._now.y() - origin.y())
+        accent = QColor(self.settings.avatar_color)
+        grown = 1.0
+        for color, width in ((QColor(255, 255, 255, 210), 7.5), (accent, 4.0)):
+            p.setPen(QPen(color, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            Overlay._shape(p, self.shape, a, b, grown)

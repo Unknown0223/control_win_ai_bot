@@ -12,8 +12,6 @@ def should_listen_wake(*, wake_listen: bool, asleep: bool, hidden: bool,
                        session_alive: bool, mic_on: bool, working: bool,
                        speaking: bool = False) -> bool:
     """Ish ketayotganda uyg'otish tinglovi o'chadi: AI javobi qayta buyruq bo'lib ketmasin."""
-    if hidden:
-        return False
     if speaking:
         return False
     if session_alive and (mic_on or working):

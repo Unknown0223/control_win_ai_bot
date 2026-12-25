@@ -24,10 +24,31 @@ def remember(role: str, text: str) -> None:
     if role not in ("user", "assistant") or not text:
         return
     path = data_dir() / "suhbat.jsonl"
-    row = {"time": datetime.now().isoformat(timespec="seconds"), "role": role, "text": text[:800]}
+    text = text[:800]
+    last = _last_row(path)
+    if last and last.get("role") == role and last.get("text") == text:
+        return
+    row = {"time": datetime.now().isoformat(timespec="seconds"), "role": role, "text": text}
     with path.open("a", encoding="utf-8") as file:
         file.write(json.dumps(row, ensure_ascii=False) + "\n")
     _trim(path)
+
+
+def _last_row(path) -> dict:
+    if not path.exists():
+        return {}
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return {}
+    for line in reversed(lines):
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            return row
+    return {}
 
 
 def recent_text(limit: int = LIMIT) -> str:

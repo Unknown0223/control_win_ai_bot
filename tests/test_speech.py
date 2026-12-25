@@ -1,0 +1,214 @@
+import base64
+import time
+
+from controlwin.config import Settings
+from controlwin.engine_live import LiveEngine
+from controlwin.prompt import system_prompt
+from controlwin.speech_local import speak, synthesize_uzbek
+
+
+class _Mapper:
+    mode = ""
+
+
+class _Executor:
+    mapper = _Mapper()
+    request = ""
+
+
+class _Session:
+    def __init__(self):
+        self.settings = Settings()
+        self.executor = _Executor()
+        self.speaker = None
+        self.messages = []
+
+    def message(self, text, partial=False):
+        self.messages.append(text)
+
+    def heard(self, text):
+        pass
+
+    def error(self, text):
+        pass
+
+    def state(self, name):
+        pass
+
+    def status(self, text):
+        pass
+
+
+def _wait(predicate, timeout=2.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if predicate():
+            return
+        time.sleep(0.02)
+    raise AssertionError("ovoz chiqmadi")
+
+
+def test_local_reply_is_spoken_with_uzbek_neural_voice(monkeypatch):
+    """Mahalliy javob Windows rus/ingliz ovozi bilan emas, o'zbek neural ovoz bilan aytiladi."""
+    asked, played = [], []
+
+    def synth(text):
+        asked.append(text)
+        return b"\x10\x00" * 480
+
+    monkeypatch.setattr("controlwin.speech_local.synthesize_uzbek", synth)
+    monkeypatch.setattr("controlwin.speech_local.play_pcm", lambda pcm: played.append(pcm))
+    speak("Eshitaman")
+    _wait(lambda: asked)
+    assert asked == ["Eshitaman"]
+    assert played and played[0]
+
+
+def test_uzbek_synthesis_uses_madina_neural_voice(monkeypatch):
+    """Sintez o'zbek Madina ovozini so'raydi va ijro uchun PCM qaytaradi."""
+    seen = {}
+
+    def fetch(text, voice):
+        seen["text"] = text
+        seen["voice"] = voice
+        return b"ID3fake-mp3"
+
+    monkeypatch.setattr("controlwin.speech_local.fetch_uzbek_mp3", fetch)
+    monkeypatch.setattr("controlwin.speech_local.mp3_to_pcm", lambda mp3: b"\x20\x00" * 240)
+    pcm = synthesize_uzbek("YouTube ochildi")
+    assert seen["voice"] == "uz-UZ-MadinaNeural"
+    assert "Yutub" in seen["text"]
+    assert "YouTube" not in seen["text"]
+    assert pcm[3840:-3840] == b"\x20\x00" * 240
+    assert pcm.startswith(b"\0\0") and pcm.endswith(b"\0\0")
+
+
+def test_uzbek_tts_reads_o_and_g_as_whole_letters(monkeypatch):
+    """Oddiy apostrof o'rniga o'zbek o'/g' harfi beriladi, aks holda ovoz bo'g'inlab o'qiydi."""
+    seen = {}
+
+    def fetch(text, voice="uz-UZ-MadinaNeural"):
+        seen["text"] = text
+        seen["voice"] = voice
+        return b"ID3fake-mp3"
+
+    monkeypatch.setattr("controlwin.speech_local.fetch_uzbek_mp3", fetch)
+    monkeypatch.setattr("controlwin.speech_local.mp3_to_pcm", lambda mp3: b"\x20\x00" * 240)
+    synthesize_uzbek("Qo'shiq o'rtacha qo'yildi, tog' yonida.")
+    assert "o'" not in seen["text"]
+    assert "g'" not in seen["text"]
+    assert "oʻ" in seen["text"]
+    assert "gʻ" in seen["text"]
+    assert seen["voice"] == "uz-UZ-MadinaNeural"
+
+
+def test_spoken_uzbek_drops_written_notice_words():
+    """TTS ga yozma ibora emas, og'zaki o'zbekcha boradi."""
+    from controlwin.speech_local import prepare_uzbek_speech
+    spoken = prepare_uzbek_speech("Ushbu videoni topdim va uni qo'ymoqchiman.")
+    assert "ushbu" not in spoken.casefold()
+    assert "qoʻyaman" in spoken
+    assert "qoʻymoqchiman" not in spoken
+
+
+def test_uzbek_tts_converts_cyrillic_and_curly_apostrophes(monkeypatch):
+    """Kirillcha va egri apostrof ham Madina o'qiydigan lotin o'zbekchaga o'tadi."""
+    seen = []
+
+    def fetch(text, voice="uz-UZ-MadinaNeural"):
+        seen.append(text)
+        return b"ID3fake-mp3"
+
+    monkeypatch.setattr("controlwin.speech_local.fetch_uzbek_mp3", fetch)
+    monkeypatch.setattr("controlwin.speech_local.mp3_to_pcm", lambda mp3: b"\x20\x00" * 240)
+    synthesize_uzbek("Қўшиқ қўйилди")
+    synthesize_uzbek("Ma'lumot bor.")
+    synthesize_uzbek("Qo‘shiq ochildi")
+    assert seen[0] == "qoʻshiq qoʻyildi."
+    assert "Maʼlumot" in seen[1]
+    assert "oʻ" in seen[2]
+    assert "o‘" not in seen[2]
+
+
+def test_live_setup_asks_for_uzbek_speech():
+    """Gemini Live ovozi inglizcha urg'u bilan emas, o'zbekcha sozlanadi."""
+    engine = LiveEngine(_Session(), Settings().preset())
+    speech = engine.setup()["setup"]["generationConfig"]["speechConfig"]
+    assert speech["languageCode"] == "uz"
+
+
+def test_live_reply_is_spoken_with_uzbek_voice(monkeypatch):
+    """Jonli javob Gemini chet el ovozi bilan emas, o'zbek neural ovoz bilan chiqadi."""
+    gemini = b"\x11\x00" * 120
+    uzbek = b"\x22\x00" * 80
+    played, spoken = [], []
+    engine = LiveEngine(_Session(), Settings().preset())
+    engine.speaker.play = lambda pcm: played.append(pcm)
+    monkeypatch.setattr("controlwin.engine_live.synthesize_uzbek",
+                        lambda text: spoken.append(text) or uzbek)
+    engine._content({"modelTurn": {"parts": [{"inlineData": {"data": base64.b64encode(gemini).decode()}}]}})
+    engine._content({"outputTranscription": {"text": "YouTube ochildi"}, "turnComplete": True})
+    _wait(lambda: spoken)
+    assert spoken == ["YouTube ochildi"]
+    assert gemini not in played
+    assert uzbek in played
+
+
+def test_prompt_asks_for_native_uzbek_pronunciation():
+    """Model o'zbekcha javobni mahalliy talaffuz va so'zlar bilan yozadi."""
+    text = system_prompt(Settings(), live=True, coords="norm")
+    assert "Uzbek" in text
+    assert "native Uzbek pronunciation" in text
+    assert "screen" in text.casefold()
+    assert "retry" in text.casefold() or "again" in text.casefold() or "not finished" in text.casefold()
+
+
+def test_prompt_asks_for_everyday_spoken_uzbek():
+    """Javob yozma e'lon emas, odam gapirgandek qisqa va to'liq gap bo'ladi."""
+    text = system_prompt(Settings(), live=True, coords="norm").casefold()
+    assert "everyday" in text or "spoken" in text
+    assert "complete sentence" in text or "finish the sentence" in text
+    assert "ushbu" in text or "written" in text or "notice" in text
+
+
+def test_uzbek_voice_uses_natural_speaking_rate(monkeypatch):
+    """Ovoz sekinlashtirilgan sun'iy ohangda emas, Madinaning tabiiy tezligida chiqadi."""
+    seen = {}
+
+    class FakeCommunicate:
+        def __init__(self, text, voice, rate="+0%", pitch="+0Hz", volume="+0%"):
+            seen["rate"] = rate
+            seen["pitch"] = pitch
+            seen["voice"] = voice
+
+        async def stream(self):
+            yield {"type": "audio", "data": b"ID3fake"}
+
+    import sys
+    import types
+    fake = types.ModuleType("edge_tts")
+    fake.Communicate = FakeCommunicate
+    monkeypatch.setitem(sys.modules, "edge_tts", fake)
+    import asyncio
+    from controlwin.speech_local import _fetch_uzbek_mp3
+    asyncio.run(_fetch_uzbek_mp3("Qo'shiq qo'yildi", "uz-UZ-MadinaNeural"))
+    assert seen["voice"] == "uz-UZ-MadinaNeural"
+    assert seen["rate"] == "+0%"
+    assert seen["pitch"] == "+0Hz"
+
+
+def test_live_falls_back_when_uzbek_voice_is_unavailable(monkeypatch):
+    """O'zbek ovoz kelmasa, javob butunlay jim qolmaydi."""
+    gemini = b"\x11\x00" * 120
+    played = []
+    engine = LiveEngine(_Session(), Settings().preset())
+    engine.speaker.play = lambda pcm: played.append(pcm)
+
+    def boom(text):
+        raise RuntimeError("ovoz yo'q")
+
+    monkeypatch.setattr("controlwin.engine_live.synthesize_uzbek", boom)
+    engine._content({"modelTurn": {"parts": [{"inlineData": {"data": base64.b64encode(gemini).decode()}}]}})
+    engine._content({"outputTranscription": {"text": "YouTube ochildi"}, "turnComplete": True})
+    _wait(lambda: played)
+    assert gemini in played

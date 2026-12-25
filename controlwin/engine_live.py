@@ -5,6 +5,7 @@ import asyncio
 import base64
 import json
 import re
+import threading
 import time
 
 import websockets
@@ -16,6 +17,7 @@ from .memory import recent_text, remember
 from .prompt import system_prompt
 from .providers import ProviderError, explain
 from .screen import difference
+from .speech_local import synthesize_uzbek
 from .tools import TOOLS
 
 _ACTION = re.compile(
@@ -31,6 +33,21 @@ def needs_continue(request: str, acted: bool) -> bool:
     if not text or text.endswith("?"):
         return False
     return bool(_ACTION.search(text))
+
+
+RETRY_LIMIT = 4
+
+
+def needs_retry(request: str, acted: bool, failed: bool, verified: bool, retries: int) -> bool:
+    """Amal qilingan bo'lsa ham ekranda natija ko'rinmasa, qayta uriniladi."""
+    if retries >= RETRY_LIMIT:
+        return False
+    text = (request or "").strip()
+    if not text or text.endswith("?") or not _ACTION.search(text):
+        return False
+    if failed:
+        return True
+    return bool(acted) and not verified
 
 LIVE_TOOLS = [t for t in TOOLS if t["name"] not in ("say", "done")]
 IDLE_CLOSE = 45         # jim turganda ulanishni yopish (bepul limitni tejaydi), soniya
@@ -63,7 +80,12 @@ class LiveEngine:
         self._send_lock: asyncio.Lock | None = None
         self.acted = False
         self.nudged = False
+        self.failed = False
+        self.verified = False
+        self.retries = 0
         self.finish_after_act = False
+        self._gemini_pcm = bytearray()
+        self._speak_gen = 0
 
     # --- ulanish --------------------------------------------------------------------
     def setup(self) -> dict:
@@ -73,7 +95,10 @@ class LiveEngine:
         tools = LIVE_TOOLS if thinking or self.simple else [dict(t, behavior="BLOCKING") for t in LIVE_TOOLS]
         generation = {
             "responseModalities": ["AUDIO"], "mediaResolution": "MEDIA_RESOLUTION_HIGH",
-            "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": self.s.settings.voice_name}}},
+            "speechConfig": {
+                "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": self.s.settings.voice_name}},
+                "languageCode": "uz",
+            },
         }
         if thinking:
             generation["thinkingConfig"] = {"thinkingLevel": thinking.upper()}
@@ -224,13 +249,16 @@ class LiveEngine:
         self.last_activity = time.monotonic()
         self.last_request, self.unfinished = text, True
         self.acted = self.nudged = False
+        self.failed = False
+        self.verified = False
+        self.retries = 0
         self.executor.request = text
         memory = recent_text()
         if remember_user:
             remember("user", text)
         self.s.state("working")
         self.s.status(THINKING)
-        self.speaker.flush()
+        self._stop_speech()
         frame = await asyncio.to_thread(self.executor.look)
         hint = await asyncio.to_thread(self.executor.elements_text)
         await self._send_frame(frame)
@@ -309,6 +337,8 @@ class LiveEngine:
                         if result["status"] != "ok":
                             broken = result["status"]
                             interrupted = interrupted or broken == "interrupted"
+                            if broken in ("error", "blocked"):
+                                self.failed = True
                     responses.append({"id": call_id, "name": name, "response": result})
                 if interrupted:
                     self.held = True
@@ -343,6 +373,9 @@ class LiveEngine:
             if "toolCall" in message:
                 self.unfinished = True
                 self.acted = True
+                self.verified = False
+                if self.last_request:
+                    remember("user", self.last_request)
                 self.calls.put_nowait(message["toolCall"].get("functionCalls") or [])
             if "toolCallCancellation" in message:
                 self.cancelled |= set(message["toolCallCancellation"].get("ids") or [])
@@ -367,18 +400,18 @@ class LiveEngine:
         for part in (content.get("modelTurn") or {}).get("parts") or []:
             data = (part.get("inlineData") or {}).get("data")
             if data and self.s.settings.voice_reply and not self.sound_broken:
-                try:
-                    self.speaker.play(base64.b64decode(data))
-                except AudioError as error:
-                    self.sound_broken = True
-                    self.s.error(f"{error} Javoblar matnda ko'rsatiladi.")
+                self._gemini_pcm += base64.b64decode(data)
         heard = (content.get("inputTranscription") or {}).get("text")
         if heard:
             self.last_activity = time.monotonic()
             if not self.user_words:
                 self.acted = self.nudged = False
+                self.failed = False
+                self.verified = False
+                self.retries = 0
             self.user_words += heard
-            self.last_request, self.unfinished = self.user_words.strip(), True
+            from .select import peek_task
+            self.last_request, self.unfinished = peek_task(self.user_words.strip()), True
             self.executor.request = self.last_request
             self.s.heard(self.last_request)
         said = (content.get("outputTranscription") or {}).get("text")
@@ -386,14 +419,21 @@ class LiveEngine:
             self.transcript += said
             self.s.message(self.transcript.strip(), partial=True)
         if content.get("interrupted"):
-            self.speaker.flush()
+            self._stop_speech()
         if content.get("turnComplete"):
             spoken = self.transcript.strip()
             if spoken:
                 self.s.message(spoken)
                 remember("assistant", spoken)
+                if self.s.settings.voice_reply and not content.get("interrupted"):
+                    self._speak_uzbek(spoken)
+            elif self._gemini_pcm and self.s.settings.voice_reply and not content.get("interrupted"):
+                self._play_pcm(bytes(self._gemini_pcm))
+                self._gemini_pcm.clear()
             if self.last_request and self.user_words:
                 remember("user", self.last_request)
+                from .select import clear
+                clear()
             self.transcript = self.user_words = ""
             running = self.acting or not self.calls.empty() or content.get("interactionStatus") == "IN_PROGRESS"
             if content.get("interrupted"):
@@ -403,20 +443,60 @@ class LiveEngine:
                 return
             self._end_turn()
 
+    def _stop_speech(self) -> None:
+        self._speak_gen += 1
+        self._gemini_pcm.clear()
+        self.speaker.flush()
+
+    def _play_pcm(self, pcm: bytes) -> None:
+        if not pcm or self.sound_broken:
+            return
+        try:
+            self.speaker.play(pcm)
+        except AudioError as error:
+            self.sound_broken = True
+            self.s.error(f"{error} Javoblar matnda ko'rsatiladi.")
+
+    def _speak_uzbek(self, text: str) -> None:
+        gen = self._speak_gen
+        fallback = bytes(self._gemini_pcm)
+        self._gemini_pcm.clear()
+
+        def run() -> None:
+            try:
+                pcm = synthesize_uzbek(text)
+            except Exception:
+                pcm = fallback
+            if gen == self._speak_gen:
+                self._play_pcm(pcm)
+
+        threading.Thread(target=run, daemon=True, name="uzbek-ovoz").start()
+
     def _end_turn(self) -> None:
         if needs_continue(self.last_request, self.acted) and not self.nudged:
             self.nudged = True
             self.unfinished = True
-            asyncio.create_task(self._nudge())
+            asyncio.create_task(self._nudge(False))
+            return
+        if needs_retry(self.last_request, self.acted, self.failed, self.verified, self.retries):
+            self.retries += 1
+            self.verified = True
+            self.failed = False
+            self.unfinished = True
+            asyncio.create_task(self._nudge(True))
             return
         self.unfinished = False
         self.last_activity = time.monotonic()
         self.s.state("listening")
 
-    async def _nudge(self) -> None:
+    async def _nudge(self, verify: bool) -> None:
+        check = ("Look at the current screen and window title. "
+                 "If the request is not finished, continue it now. "
+                 "Say it is done only after the screen shows the result. "
+                 if verify else
+                 "The task is not finished. Look at the screen and continue the same request. ")
         await self._send({"realtimeInput": {"text":
-            "The task is not finished. Look at the screen and continue the same request. "
-            "Do not repeat the previous spoken answer. "
+            check + "Do not repeat the previous spoken answer. "
             f"Request: {self.last_request[:600]}"}})
 
 

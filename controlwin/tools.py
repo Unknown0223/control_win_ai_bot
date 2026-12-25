@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Any, Callable
 
 from . import desktop, guard, observe
+from .browser_ext import browser_bridge
 from .config import Settings, data_dir
 from .control import Controller, Stopped, UserTakeover
 from .screen import Mapper, Screen
@@ -45,6 +46,15 @@ TOOLS = [
           {"name": {"type": "string"}, "intent": _INTENT}, ["name", "intent"]),
     _tool("open_url", "Open a web address in the default browser.",
           {"url": {"type": "string"}, "intent": _INTENT}, ["url", "intent"]),
+    _tool("page_click", "Click a control inside the web page by its visible text. Prefer this over click when the browser extension is connected.",
+          {"text": {"type": "string", "description": "exact visible label, for example Play or the video title"},
+           "intent": _INTENT, "risky": _RISKY}, ["text", "intent"]),
+    _tool("page_type", "Type into a field on the web page. Prefer this over type_text when the browser extension is connected.",
+          {"text": {"type": "string"}, "field": {"type": "string", "description": "field label, empty = first field"},
+           "press_enter": {"type": "boolean"}, "intent": _INTENT, "risky": _RISKY}, ["text", "intent"]),
+    _tool("page_scroll", "Scroll the web page itself, not the desktop.",
+          {"direction": {"type": "string", "enum": ["up", "down"]},
+           "amount": {"type": "integer", "description": "1-12"}}, ["direction"]),
     _tool("zoom", "Get an enlarged picture around a point. Use it before clicking small or dense controls.",
           {"x": _X, "y": _Y}, ["x", "y"]),
     _tool("wait", "Wait for something to load.", {"seconds": {"type": "number"}}, ["seconds"]),
@@ -53,6 +63,11 @@ TOOLS = [
            "x2": _X, "y2": _Y, "text": {"type": "string", "description": "short label"},
            "seconds": {"type": "number"}}, ["shape", "x", "y"]),
     _tool("clear_annotations", "Remove all drawings.", {}, []),
+    _tool("read_file", "Read a file the user sent or named. Use this before answering about that file.",
+          {"path": {"type": "string"}, "intent": _INTENT}, ["path", "intent"]),
+    _tool("play_music", "Play a song yourself from the user's music files. Empty query stops playback.",
+          {"query": {"type": "string", "description": "song or artist name, empty = stop"},
+           "intent": _INTENT}, ["query", "intent"]),
     _tool("set_style", "Change how your on-screen text looks when the user asks.",
           {"background": {"type": "string", "description": "#rrggbb"},
            "text_color": {"type": "string", "description": "#rrggbb"},
@@ -64,7 +79,8 @@ TOOLS = [
           ["summary"]),
 ]
 TOOL_NAMES = {t["name"] for t in TOOLS}
-SCREEN_ACTIONS = {"click", "type_text", "press_keys", "scroll", "drag", "open_app", "open_url", "wait", "move_mouse"}
+SCREEN_ACTIONS = {"click", "type_text", "press_keys", "scroll", "drag", "open_app", "open_url", "wait",
+                   "move_mouse", "page_click", "page_type", "page_scroll"}
 
 
 class Hooks:
@@ -108,8 +124,15 @@ class Executor:
         """Oynalar ro'yxati va tugmalarning aniq joyi. Rasm faqat faol monitorniki."""
         frame = self.mapper.frame
         elements = desktop.ui_elements()
-        tabs = [name for role, name, _px, _py in elements if role == "tab" and name]
-        parts = [observe.snapshot(self.screen, tabs=tabs)]
+        tabs = desktop.browser_tabs()
+        tab_lines = []
+        for name, px, py in tabs:
+            if frame and frame.left <= px < frame.left + frame.width and frame.top <= py < frame.top + frame.height:
+                x, y = self.mapper.to_model(px, py)
+                tab_lines.append(f"{name} ({x},{y})")
+            else:
+                tab_lines.append(name)
+        parts = [observe.snapshot(self.screen, tabs=tab_lines)]
         if frame is None:
             return parts[0]
         rows = []
@@ -119,6 +142,9 @@ class Executor:
                 rows.append(f"{role} \"{name}\" ({x},{y})")
         if rows:
             parts.append("Controls in the active window with exact centers:\n" + "\n".join(rows))
+        page = page_hint()
+        if page:
+            parts.append(page)
         return "\n\n".join(parts)
 
     def run(self, name: str, args: dict[str, Any] | None) -> dict:
@@ -210,8 +236,30 @@ class Executor:
             desktop.open_app(str(args["name"]), c)
             c.sleep(0.8)
         elif name == "open_url":
-            desktop.open_url(str(args["url"]))
+            desktop.open_url(str(args["url"]), c)
             c.sleep(1.0)
+        elif name == "page_click":
+            return _page("click", {"text": str(args.get("text") or "")})
+        elif name == "page_type":
+            return _page("type", {"text": str(args.get("text") or ""), "field": str(args.get("field") or ""),
+                                  "press_enter": bool(args.get("press_enter"))})
+        elif name == "read_file":
+            from .files import read_user_file
+            return {"status": "ok", "text": read_user_file(str(args.get("path") or ""))}
+        elif name == "play_music":
+            from .music import find_song, player
+            query = str(args.get("query") or "").strip()
+            if not query:
+                player.stop()
+                return {"status": "ok", "stopped": True}
+            song = find_song(query)
+            if not song:
+                return {"status": "error", "message": "No local song matched. Search YouTube with open_url if the user asked to play it."}
+            player.play(song)
+            return {"status": "ok", "playing": song.stem}
+        elif name == "page_scroll":
+            amount = min(max(int(args.get("amount") or 3), 1), 12)
+            return _page("scroll", {"direction": args.get("direction") or "down", "amount": amount})
         elif name == "zoom":
             return self._zoom(*point())
         elif name == "wait":
@@ -252,7 +300,7 @@ class Executor:
         if not self.settings.save_log:
             return
         safe = {k: v for k, v in args.items() if k != "text"}
-        if name == "type_text":
+        if name in ("type_text", "page_type"):
             safe["text_length"] = len(str(args.get("text", "")))
         row = {"time": datetime.now().isoformat(timespec="seconds"), "tool": name, "args": safe,
                "window": window, "guard": verdict.level, "result": result.get("status")}
@@ -263,4 +311,27 @@ class Executor:
             with path.open("a", encoding="utf-8") as file:
                 file.write(json.dumps(row, ensure_ascii=False) + "\n")
 
+
+def page_hint() -> str:
+    """Kengaytma ulangan bo'lsa, sahifadagi tugmalar ro'yxati."""
+    if not browser_bridge.connected:
+        return ""
+    result = browser_bridge.call("snapshot", {}, timeout=3)
+    data = result.get("data") or {}
+    items = data.get("items") or []
+    if not result.get("ok") or not items:
+        return ""
+    lines = [f"{item.get('role') or 'control'} \"{item.get('text') or ''}\"" for item in items[:30]]
+    return (f"Web page via the browser extension: {data.get('title') or ''} {data.get('url') or ''}. "
+            "Use page_click with the exact text, not a guessed coordinate.\n" + "\n".join(lines))
+
+
+def _page(action: str, payload: dict) -> dict:
+    if not browser_bridge.connected:
+        return {"status": "error", "message": "Browser extension is not connected. Use the mouse tools."}
+    result = browser_bridge.call(action, payload)
+    if not result.get("ok"):
+        return {"status": "error", "message": result.get("error") or "The page control was not found."}
+    data = {k: v for k, v in (result.get("data") or {}).items() if k not in ("ok", "error")}
+    return {"status": "ok", **data}
 

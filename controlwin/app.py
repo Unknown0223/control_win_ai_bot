@@ -6,17 +6,16 @@ import threading
 import time
 
 from PySide6.QtCore import QLockFile, QObject, QPoint, Qt, QTimer, Signal
-from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QSystemTrayIcon
 
 from . import desktop
+from .browser_ext import browser_bridge, install_extension
 from .camera_gaze import start as start_camera, stop as stop_camera
 from .config import Settings, data_dir, hotkey_label
 from .i18n import settings_lang, tr
-from .mic_guide import MIC_SETTINGS
 from .control import HumanWatcher
 from .island import Island
-from .observe import foreground_center
-from .overlay import Halo, Overlay
+from .overlay import Halo, Overlay, SelectLayer
 from .screen import Screen
 from .session import Events, Session
 from .settings_ui import SettingsDialog
@@ -93,7 +92,13 @@ class App(QObject):
         self.island = Island(self.settings)
         self.island.voice = lambda: self.session.voice_levels() if self.session and self.session.alive else (0.0, 0.0)
         self.overlay, self.halo = Overlay(self.settings), Halo(self.settings)
+        self.selector = SelectLayer(self.settings)
+        self.selector.marked.connect(self._marked)
+        self._selection = None
         self.island.submitted.connect(self.submit)
+        self.island.files_dropped.connect(self._files_dropped)
+        self.island.attach_clicked.connect(self._pick_files)
+        self.island.mark_clicked.connect(self._start_mark)
         self.island.mic_toggled.connect(self.toggle_mic)
         self.island.stop_clicked.connect(self._stop_clicked)
         self.island.pause_clicked.connect(self.sleep)
@@ -101,7 +106,7 @@ class App(QObject):
         self.island.settings_clicked.connect(self.open_settings)
         self.island.closed.connect(self._give_focus_back)
         self.island.moved.connect(self._island_moved)
-        self.hidden = False             # foydalanuvchi orolni yashirgan
+        self.hidden = bool(self.settings.start_hidden)
         self.asleep = False
         self.wake = WakeListen(self.settings, self.wake_heard.emit, self.wake_command.emit,
                                is_asleep=lambda: self.asleep, on_wake=self._wake_from_sleep)
@@ -157,6 +162,8 @@ class App(QObject):
         menu.addAction(tr("tray_command", lang), self.show)
         self._hide_action = menu.addAction(tr("tray_hide", lang), self._toggle_hidden)
         menu.addAction(tr("tray_settings", lang), self.open_settings)
+        menu.addAction(tr("tray_extension", lang), self.install_browser_extension)
+        menu.addAction(tr("tray_file", lang), self._pick_files)
         menu.addSeparator()
         menu.addAction(tr("tray_quit", lang), self.quit)
         self._menu = menu
@@ -174,13 +181,17 @@ class App(QObject):
         for widget in (self.island, self.overlay, self.halo):
             desktop.hide_from_capture(int(widget.winId()))
         self.island.place()
-        self.island.show()
+        if self.hidden:
+            self.island.hide()
+        else:
+            self.island.show()
         self._ask_microphone()
+        self._start_browser_bridge()
         self._camera_sync()
         self._wake_sync()
         if not self.settings.ready():
             QTimer.singleShot(500, self.open_settings)
-        elif not quietly:
+        elif not quietly and not self.settings.start_hidden:
             self.show()
 
     def show(self) -> None:
@@ -193,8 +204,10 @@ class App(QObject):
         if self.tray:
             lang = settings_lang(self.settings.ui_lang)
             self._hide_action.setText(tr("tray_show" if on else "tray_hide", lang))
-        if not on and not self.island.isVisible():
-            self.island.place()
+        if not on:
+            self._follow_work_monitor()
+            if not self.island.isVisible():
+                self.island.place()
         self.island.setVisible(not on)
         self._island_moved()
         self._wake_sync()
@@ -229,6 +242,9 @@ class App(QObject):
         self.wake.stop()
         stop_camera()
         self.stop()
+        from .music import player
+        player.stop()
+        browser_bridge.stop()
         self.watcher.close()
         if self.session:
             self.session.join(3)
@@ -241,15 +257,35 @@ class App(QObject):
         if call.exists():
             call.unlink(missing_ok=True)
             self.show()
+        self._follow_work_monitor()
         if self.hidden:
             return
-        self._follow_work_monitor()
         busy = self.island.active or self.island.view == "card"
         away = self.settings.hide_fullscreen and not busy and desktop.fullscreen_app()
         if away == self.island.isVisible():
             self.island.setVisible(not away)
         if not away:
             desktop.keep_on_top(int(self.island.winId()))
+
+    def _start_browser_bridge(self) -> None:
+        install_extension()
+        try:
+            browser_bridge.start()
+        except OSError:
+            pass
+
+    def install_browser_extension(self) -> None:
+        """Kengaytma papkasini ochadi. Chrome va Yandex bir marta shu papkani yuklaydi."""
+        import os
+        import subprocess
+        folder = install_extension()
+        exe = desktop.default_browser_exe()
+        page = "browser://extensions" if exe and exe.lower().endswith("browser.exe") else "chrome://extensions"
+        if exe:
+            subprocess.Popen(desktop._browser_launch(exe) + [page], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if folder.exists():
+            os.startfile(folder)  # noqa: S606 - foydalanuvchi kengaytma papkasini ko'radi
+        self.island.set_message(tr("ext_hint", settings_lang(self.settings.ui_lang)))
 
     def open_settings(self) -> None:
         if self.dialog:
@@ -303,13 +339,57 @@ class App(QObject):
             name = self.settings.wake_name or "Yordamchi"
             self.island.set_message(tr("sleeping", settings_lang(self.settings.ui_lang), name=name))
             return
+        if self.hidden:
+            self._set_hidden(False)
+        from .music import find_song, player, wants_song
+        if wants_song(text):
+            song = find_song(text)
+            if song:
+                player.play(song)
+                self.island.set_message(song.stem)
+                speak(song.stem)
+                return
         if not self._ensure_session():
             self.island.input.setText(text)
             return
         self.island.cancel_question()
         self.island.input.clearFocus()
         self._give_focus_back()
+        from .select import take_task
+        text = take_task(text)
+        self.island.mark_ready = False
         QTimer.singleShot(120, lambda: self.session and self.session.send_text(text))
+
+    def _start_mark(self) -> None:
+        self.island.collapse(give_back=False)
+        self.selector.begin("box")
+        self.island.set_message(tr("mark_hint", settings_lang(self.settings.ui_lang)))
+
+    def _marked(self, shape: str, x: int, y: int, x2: int, y2: int) -> None:
+        from .select import hold
+        hold(shape, x, y, x2, y2)
+        self.island.mark_ready = True
+        self.overlay.add({"shape": shape, "x": x, "y": y, "x2": x2, "y2": y2, "seconds": 20})
+        self.show()
+        lang = settings_lang(self.settings.ui_lang)
+        self.island.input.setPlaceholderText(tr("ask_mark", lang))
+        self.island.set_message(tr("mark_done", lang))
+
+    def _pick_files(self) -> None:
+        if self.hidden:
+            self._set_hidden(False)
+        paths, _ = QFileDialog.getOpenFileNames(self.island, tr("tray_file", settings_lang(self.settings.ui_lang)))
+        if paths:
+            self._files_dropped(paths)
+
+    def _files_dropped(self, paths: list) -> None:
+        from .files import read_user_file
+        if self.hidden:
+            self._set_hidden(False)
+        chunks = [read_user_file(path) for path in paths[:4]]
+        self.island.expand()
+        self.island.set_message(chunks[0].split("\n", 1)[0] + " o'qildi.")
+        self.submit("Foydalanuvchi fayl yubordi. O'qi va javob ber:\n\n" + "\n\n".join(chunks))
 
     def toggle_mic(self, on: bool = False) -> None:
         if on and self.asleep:
@@ -317,6 +397,8 @@ class App(QObject):
             self.island.set_mic(False)
             self.island.set_message(tr("sleeping", settings_lang(self.settings.ui_lang), name=name))
             return
+        if on and self.hidden:
+            self._set_hidden(False)
         if on and not self._ensure_session():
             self.island.set_mic(False)
             return
@@ -335,16 +417,15 @@ class App(QObject):
             mic.start()
             mic.stop()
         except AudioError:
-            from PySide6.QtGui import QDesktopServices
-            from PySide6.QtCore import QUrl
             self.island.set_message(tr("mic_denied", settings_lang(self.settings.ui_lang)), error=True)
-            QDesktopServices.openUrl(QUrl(MIC_SETTINGS))
 
     def sleep(self) -> None:
         self.asleep = True
         self.stop()
         self.island.set_mic(False)
         self.island.set_asleep(True)
+        if self.settings.start_hidden:
+            self._set_hidden(True)
         name = self.settings.wake_name or "Yordamchi"
         self.island.set_message(tr("sleeping", settings_lang(self.settings.ui_lang), name=name))
         self._wake_sync()
@@ -352,6 +433,7 @@ class App(QObject):
     def _wake_from_sleep(self) -> None:
         self.asleep = False
         self.island.set_asleep(False)
+        self._set_hidden(False)
 
     def _camera_sync(self) -> None:
         if self.settings.camera_follow:
@@ -432,9 +514,11 @@ class App(QObject):
         cy = monitor["top"] + monitor["height"] // 2
         for screen in self.qt.screens():
             geo = screen.geometry()
-            # Qt mantiqiy o'lchov, mss haqiqiy piksel: markaz taxminan mos kelsa yetadi.
-            if geo.left() <= cx / max(screen.devicePixelRatio(), 1) <= geo.right() \
-                    or geo.contains(QPoint(cx, cy)):
+            # Qt mantiqiy o'lchov, mss haqiqiy piksel: markaz shu monitor ichida bo'lishi kerak.
+            ratio = max(screen.devicePixelRatio(), 1)
+            if geo.left() <= cx / ratio <= geo.right() and geo.top() <= cy / ratio <= geo.bottom():
+                return screen
+            if geo.contains(QPoint(cx, cy)):
                 return screen
         return self.qt.primaryScreen()
 
@@ -445,12 +529,9 @@ class App(QObject):
 
     def _follow_work_monitor(self) -> None:
         self.screen.follow_active()
-        point = foreground_center()
-        if not point or self.island._drag:
+        if not self.settings.follow_monitor or self.island._drag:
             return
-        x_scale, y_scale = self._scale()
-        screen = QApplication.screenAt(QPoint(round(point[0] * x_scale), round(point[1] * y_scale)))
-        self.island.follow_screen(screen or self._qt_screen())
+        self.island.follow_screen(self._qt_screen())
 
     def _wake_sync(self) -> None:
         alive = self.session is not None and self.session.alive
